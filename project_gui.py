@@ -278,29 +278,6 @@ class ProjectWindow(QMainWindow):
         hero.addLayout(intro, 5)
         hero.addLayout(image_information, 6)
 
-        workflow_card = self._create_card("Project workflow")
-        workflow = QHBoxLayout()
-        workflow.setSpacing(5)
-        workflow_steps = (
-            "Landsat\nScene",
-            "RGB\nPreparation",
-            "Thermal\nPreprocessing",
-            "ESRGAN\nEnhancement",
-            "Pix2Pix\nFusion",
-            "RGB–Thermal\nOutput",
-        )
-        for index, step in enumerate(workflow_steps):
-            step_label = QLabel(step)
-            step_label.setObjectName("workflowStep")
-            step_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            step_label.setMinimumHeight(66)
-            workflow.addWidget(step_label, 1)
-            if index < len(workflow_steps) - 1:
-                arrow = QLabel("→")
-                arrow.setObjectName("workflowArrow")
-                workflow.addWidget(arrow)
-        workflow_card.layout().addLayout(workflow)
-
         features_card = self._create_card("Key features")
         features = QHBoxLayout()
         features.setSpacing(14)
@@ -314,12 +291,22 @@ class ProjectWindow(QMainWindow):
             tile = QFrame()
             tile.setObjectName("featureTile")
             tile_layout = QVBoxLayout(tile)
-            tile_layout.setContentsMargins(8, 8, 8, 8)
+            tile_layout.setContentsMargins(8, 16, 8, 8)
             tile_layout.setSpacing(5)
             icon_label = QLabel()
             icon_label.setObjectName("featureIcon")
             icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            icon_label.setPixmap(self.style().standardIcon(icon_type).pixmap(26, 26))
+            icon_label.setPixmap(
+                self.style()
+                .standardIcon(icon_type)
+                .pixmap(42, 42)
+                .scaled(
+                    42,
+                    42,
+                    Qt.AspectRatioMode.KeepAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation,
+                )
+            )
             label = QLabel(feature)
             label.setObjectName("featureItem")
             label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -334,8 +321,7 @@ class ProjectWindow(QMainWindow):
         )
         footer.setObjectName("footerText")
         layout.addLayout(hero, 3)
-        layout.addWidget(workflow_card, 1)
-        layout.addWidget(features_card)
+        layout.addWidget(features_card, 2)
         layout.addWidget(footer, alignment=Qt.AlignmentFlag.AlignCenter)
         self.home_page = page
         self.tabs.addTab(page, "⌂  Home")
@@ -661,24 +647,43 @@ class ProjectWindow(QMainWindow):
             "Select one Landsat 8/9 scene folder containing SR_B2, SR_B3, "
             "SR_B4, and ST_B10."
         ))
-        pipeline = self._create_card("Processing steps")
-        pipeline.layout().addWidget(QLabel(
-            "RGB preparation → thermal preprocessing → ESRGAN enhancement → "
-            "thermal/RGB alignment → Pix2Pix fusion."
-        ))
+        workflow_card = self._create_card("Project workflow")
+        workflow_card.setObjectName("workflowCard")
+        workflow = QHBoxLayout()
+        workflow.setSpacing(5)
+        workflow_steps = (
+            "Landsat\nScene",
+            "RGB\nPreparation",
+            "Thermal\nPreprocessing",
+            "ESRGAN\nEnhancement",
+            "Pix2Pix\nFusion",
+            "RGB–Thermal\nOutput",
+        )
+        for index, step in enumerate(workflow_steps):
+            step_label = QLabel(step)
+            step_label.setObjectName("workflowStep")
+            step_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            step_label.setMinimumHeight(66)
+            workflow.addWidget(step_label, 1)
+            if index < len(workflow_steps) - 1:
+                arrow = QLabel("→")
+                arrow.setObjectName("workflowArrow")
+                workflow.addWidget(arrow)
+        workflow_card.layout().addLayout(workflow)
         outputs = self._create_card("Outputs")
         outputs.layout().addWidget(QLabel(
             "Review the thermal image, ESRGAN comparison, colorized RGB image, "
             "GeoTIFF, and saved comparison preview in Results."
         ))
-        for card in (inputs, pipeline, outputs):
-            card.layout().itemAt(1).widget().setWordWrap(True)
+        inputs.layout().itemAt(1).widget().setWordWrap(True)
+        outputs.layout().itemAt(1).widget().setWordWrap(True)
         layout.addWidget(title)
         layout.addWidget(summary)
         layout.addWidget(inputs)
-        layout.addWidget(pipeline)
+        layout.addWidget(workflow_card)
         layout.addWidget(outputs)
         layout.addStretch(1)
+        self.about_page = page
         self.tabs.addTab(page, "ⓘ  About")
 
     def _image_panel(
@@ -1242,7 +1247,11 @@ def apply_theme(application: QApplication) -> None:
             font-weight: 650;
         }
         QLabel#workflowArrow { color: #6B7F5B; font-size: 16pt; font-weight: 700; }
-        QLabel#featureItem { color: #43533E; font-weight: 600; }
+        QLabel#featureItem {
+            color: #43533E;
+            font-size: 11pt;
+            font-weight: 600;
+        }
         QLabel#featureIcon { background: transparent; }
         QLabel#footerText { color: #7A7A6F; font-size: 9pt; }
         QLabel#resultImage, QLabel#previewImage {

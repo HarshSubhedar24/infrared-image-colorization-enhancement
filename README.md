@@ -125,7 +125,7 @@ C:\Python314\python.exe .\project_gui.py
 The GUI has six navigation screens, styled with a forest-green, sage, warm
 beige, terracotta, and soft-ivory palette:
 
-1. **Home** — project overview, workflow, feature summary, scene shortcut, and
+1. **Home** — project overview, feature summary, scene shortcut, and
    information about the Landsat thermal input and RGB–thermal fusion output.
 2. **Scene** — select a scene folder, validate the required bands, start
    processing, and open the output folder.
@@ -136,7 +136,8 @@ beige, terracotta, and soft-ivory palette:
 5. **Results** — view the thermal image, ESRGAN before/after comparison,
    Pix2Pix Colorized RGB, and saved `Pix2Pix_Preview.png`; open the generated
    PNG, GeoTIFF, or output folder.
-6. **About** — review the input bands, processing steps, and generated outputs.
+6. **About** — review the input bands, full project workflow, and generated
+   outputs.
 
 The **Live Output** tab sits beside **Processing**. The Processing tab shows
 tile-level progress when ESRGAN or Pix2Pix reports tile counts; other stages
