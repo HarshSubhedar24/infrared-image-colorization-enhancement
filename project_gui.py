@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from html import escape
+import re
 import sys
 from pathlib import Path
 
@@ -21,6 +23,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QListWidget,
     QMainWindow,
     QMessageBox,
     QProgressBar,
@@ -35,6 +38,13 @@ from run_pipeline import STAGES, run_pipeline, validate_scene_inputs
 
 
 PROJECT_TITLE = "Infrared Image Colorization and Enhancement"
+STAGE_DESCRIPTIONS = {
+    "RGB preparation": "Combining Landsat B2, B3, and B4 into the visible RGB image.",
+    "Thermal preprocessing": "Converting and preparing the Landsat ST_B10 thermal band.",
+    "ESRGAN inference": "Enhancing the thermal image using the shared ESRGAN model.",
+    "Pix2Pix thermal alignment": "Aligning enhanced thermal data to the RGB image grid.",
+    "Pix2Pix inference": "Fusing visible RGB guidance with enhanced thermal data.",
+}
 
 
 class PipelineWorker(QObject):
@@ -124,6 +134,7 @@ class ProjectWindow(QMainWindow):
         self.setCentralWidget(self.tabs)
         self._build_scene_tab()
         self._build_processing_tab()
+        self._build_live_output_tab()
         self._build_results_tab()
         self._set_running(False)
 
@@ -218,9 +229,25 @@ class ProjectWindow(QMainWindow):
 
         self.current_stage_label = QLabel("Ready to process.")
         self.current_stage_label.setObjectName("sectionTitle")
+        self.stage_description_label = QLabel(
+            "Select a scene and start processing to see pipeline progress."
+        )
+        self.stage_description_label.setObjectName("mutedText")
+        self.stage_description_label.setWordWrap(True)
         self.progress_bar = QProgressBar()
         self.progress_bar.setRange(0, len(STAGES))
         self.progress_bar.setValue(0)
+        self.stage_progress_label = QLabel("Stage progress")
+        self.stage_progress_label.setObjectName("sectionTitle")
+        self.stage_progress_bar = QProgressBar()
+        self.stage_progress_bar.setRange(0, 1)
+        self.stage_progress_bar.setValue(0)
+        self.stage_progress_bar.setFormat("Waiting for processing")
+        self.processing_scene_label = QLabel("Scene: not selected")
+        self.processing_scene_label.setObjectName("mutedText")
+        self.processing_output_label = QLabel("Output: not available")
+        self.processing_output_label.setObjectName("mutedText")
+        self.processing_output_label.setWordWrap(True)
 
         self.stage_list = QTextEdit()
         self.stage_list.setReadOnly(True)
@@ -229,21 +256,56 @@ class ProjectWindow(QMainWindow):
         self.stage_list.setPlaceholderText("Pipeline stage status will appear here.")
         self._reset_stage_rows()
 
-        self.log_view = QTextEdit()
-        self.log_view.setReadOnly(True)
-        self.log_view.setObjectName("logPanel")
-        self.log_view.setPlaceholderText("Processing logs will appear here.")
+        self.activity_list = QListWidget()
+        self.activity_list.setObjectName("activityList")
+        self.activity_list.setMaximumHeight(190)
+        self.activity_list.setSpacing(3)
 
         status_card = self._create_card("Processing status")
         status_card.layout().addWidget(self.current_stage_label)
+        status_card.layout().addWidget(self.stage_description_label)
         status_card.layout().addWidget(self.progress_bar)
+        status_card.layout().addWidget(self.stage_progress_label)
+        status_card.layout().addWidget(self.stage_progress_bar)
         status_card.layout().addWidget(self.stage_list)
+        status_card.layout().addWidget(self.processing_scene_label)
+        status_card.layout().addWidget(self.processing_output_label)
+
+        activity_card = self._create_card("Recent activity")
+        activity_card.layout().addWidget(self.activity_list)
+
+        layout.addWidget(status_card)
+        layout.addWidget(activity_card, 1)
+        self.tabs.addTab(page, "Processing")
+
+    def _build_live_output_tab(self) -> None:
+        page = QWidget()
+        page.setObjectName("page")
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(28, 24, 28, 24)
+        layout.setSpacing(14)
+
+        heading = QLabel("Technical pipeline output")
+        heading.setObjectName("sectionTitle")
+        description = QLabel(
+            "Detailed messages from processing scripts are available here "
+            "for troubleshooting."
+        )
+        description.setObjectName("mutedText")
+        description.setWordWrap(True)
+        self.log_view = QTextEdit()
+        self.log_view.setReadOnly(True)
+        self.log_view.setObjectName("logPanel")
+        self.log_view.setPlaceholderText(
+            "Detailed output appears here while the pipeline is running."
+        )
         log_card = self._create_card("Live pipeline output")
         log_card.layout().addWidget(self.log_view)
 
-        layout.addWidget(status_card)
+        layout.addWidget(heading)
+        layout.addWidget(description)
         layout.addWidget(log_card, 1)
-        self.tabs.addTab(page, "Processing")
+        self.tabs.addTab(page, "Live Output")
 
     def _build_results_tab(self) -> None:
         page = QWidget()
@@ -336,7 +398,8 @@ class ProjectWindow(QMainWindow):
         title_label.setObjectName("sectionTitle")
         image_label = ImagePreview()
         image_label.setObjectName("resultImage")
-        image_label.setMinimumSize(300, 210)
+        image_label.setMinimumSize(300, 150)
+        image_label.setMaximumHeight(150)
         open_button = QPushButton(button_text)
         open_button.setObjectName("secondaryButton")
         open_button.setEnabled(False)
@@ -346,7 +409,7 @@ class ProjectWindow(QMainWindow):
             )
         )
         layout.addWidget(title_label)
-        layout.addWidget(image_label, 1)
+        layout.addWidget(image_label)
         layout.addWidget(open_button)
         parent_layout.addWidget(panel, 1)
         return image_label, open_button
@@ -424,9 +487,15 @@ class ProjectWindow(QMainWindow):
         self.progress_bar.setValue(0)
         self.current_stage_label.setText("Starting pipeline...")
         self.log_view.clear()
+        self.activity_list.clear()
+        self.processing_scene_label.setText(f"Scene: {self.scene_directory}")
+        self.processing_output_label.setText(
+            f"Output: {self.scene_directory / 'Output'}"
+        )
         self.results_status.setText("Processing is running. Results will appear when it completes.")
         self.tabs.setCurrentWidget(self.tabs.widget(1))
         self._set_running(True)
+        self._add_activity("Pipeline started.")
 
         self.pipeline_thread = QThread(self)
         self.pipeline_worker = PipelineWorker(self.scene_directory)
@@ -445,6 +514,9 @@ class ProjectWindow(QMainWindow):
     def _reset_stage_rows(self) -> None:
         self.stage_states = {name: "pending" for name, _ in STAGES}
         self._render_stage_rows()
+        self.stage_progress_bar.setRange(0, 1)
+        self.stage_progress_bar.setValue(0)
+        self.stage_progress_bar.setFormat("Waiting for processing")
 
     def _render_stage_rows(self) -> None:
         styles = {
@@ -477,19 +549,61 @@ class ProjectWindow(QMainWindow):
             self.current_stage_label.setText(
                 f"Current stage: {stage_name} ({stage_number}/{total_stages})"
             )
+            self.stage_description_label.setText(
+                STAGE_DESCRIPTIONS.get(stage_name, "Processing this pipeline stage.")
+            )
             self.progress_bar.setValue(stage_number - 1)
+            self.stage_progress_bar.setRange(0, 0)
+            self.stage_progress_bar.setFormat("Working…")
+            self._add_activity(f"Started: {stage_name}")
         elif status == "completed":
             self.progress_bar.setValue(stage_number)
+            self.stage_progress_bar.setRange(0, 1)
+            self.stage_progress_bar.setValue(1)
+            self.stage_progress_bar.setFormat("Stage complete")
+            self._add_activity(f"Completed: {stage_name}")
         elif status == "failed":
             self.current_stage_label.setText(f"Failed stage: {stage_name}")
+            self._add_activity(f"Failed: {stage_name}")
 
     @Slot(str)
     def _append_log(self, line: str) -> None:
         self.log_view.append(line)
+        tile_progress = re.search(
+            r"(?:Tile progress:\s*|Pix2Pix inference:\s*tile\s*)"
+            r"(\d+)\s*/\s*(\d+)",
+            line,
+            flags=re.IGNORECASE,
+        )
+        if tile_progress is not None:
+            completed_tiles, total_tiles = map(int, tile_progress.groups())
+            self.stage_progress_bar.setRange(0, max(total_tiles, 1))
+            self.stage_progress_bar.setValue(min(completed_tiles, total_tiles))
+            current_stage = next(
+                (
+                    name
+                    for name, status in self.stage_states.items()
+                    if status == "started"
+                ),
+                "Stage",
+            )
+            self.stage_progress_bar.setFormat(
+                f"{current_stage}: %v / %m tiles"
+            )
         if "Comparison preview saved:" in line:
             self.current_stage_label.setText(
                 "ESRGAN comparison saved; pipeline continues to the next stage."
             )
+            self._add_activity(
+                "ESRGAN comparison saved; processing continues automatically."
+            )
+
+    def _add_activity(self, message: str) -> None:
+        timestamp = datetime.now().strftime("%H:%M:%S")
+        self.activity_list.addItem(f"{timestamp}  {message}")
+        while self.activity_list.count() > 8:
+            self.activity_list.takeItem(0)
+        self.activity_list.scrollToBottom()
 
     @Slot(str)
     def _on_pipeline_succeeded(self, output_directory: str) -> None:
@@ -497,8 +611,9 @@ class ProjectWindow(QMainWindow):
         self.current_stage_label.setText("Pipeline completed successfully.")
         self.progress_bar.setValue(len(STAGES))
         self.results_status.setText(f"Outputs saved to: {self.output_directory}")
+        self._add_activity("All processing stages completed successfully.")
         self._load_results()
-        self.tabs.setCurrentIndex(2)
+        self.tabs.setCurrentIndex(3)
 
     @Slot(str)
     def _on_pipeline_failed(self, error_message: str) -> None:
@@ -506,6 +621,7 @@ class ProjectWindow(QMainWindow):
         self.results_status.setText(
             "Processing did not finish. Review the error and live output."
         )
+        self._add_activity("Pipeline failed. Check Live Output for details.")
         QMessageBox.critical(
             self,
             "Processing failed",
@@ -760,6 +876,14 @@ def apply_theme(application: QApplication) -> None:
             padding: 8px;
             selection-background-color: #b7ddd7;
         }
+        QListWidget {
+            color: #40546b;
+            background: #fbfcfe;
+            border: 1px solid #dce4ed;
+            border-radius: 6px;
+            padding: 6px;
+        }
+        QListWidget::item { padding: 5px 4px; }
         """
     )
 

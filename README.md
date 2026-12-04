@@ -122,15 +122,22 @@ Launch the application from the project directory:
 C:\Python314\python.exe .\project_gui.py
 ```
 
-The GUI has three tabs:
+The GUI has four tabs:
 
 1. **Scene** — select a scene folder, validate the required bands, start
    processing, and open the output folder.
-2. **Processing** — view stage status, overall stage progress, and streamed
-   child-process logs.
-3. **Results** — view the thermal image, ESRGAN before/after comparison,
+2. **Processing** — view overall and tile-level progress, current-stage
+   details, stage status, scene/output paths, and recent activity.
+3. **Live Output** — view the full technical output from pipeline scripts
+   when troubleshooting is needed.
+4. **Results** — view the thermal image, ESRGAN before/after comparison,
    Pix2Pix Colorized RGB, and saved `Pix2Pix_Preview.png`; open the generated
    PNG, GeoTIFF, or output folder.
+
+The **Live Output** tab sits beside **Processing**. The Processing tab shows
+tile-level progress when ESRGAN or Pix2Pix reports tile counts; other stages
+show that they are running without inventing a percentage. Its recent
+activity feed summarizes stage starts, completions, and comparison saving.
 
 Each of the three result-image cards has its own button to open that image in
 the system's default viewer. Additional buttons open the Pix2Pix GeoTIFF and
