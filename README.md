@@ -122,7 +122,7 @@ Launch the application from the project directory:
 C:\Python314\python.exe .\project_gui.py
 ```
 
-The GUI has six navigation screens, styled with a forest-green, sage, warm
+The GUI has seven navigation screens, styled with a forest-green, sage, warm
 beige, terracotta, and soft-ivory palette:
 
 1. **Home** — project overview, feature summary, scene shortcut, and
@@ -133,11 +133,31 @@ beige, terracotta, and soft-ivory palette:
    details, stage status, scene/output paths, and recent activity.
 4. **Live Output** — view the full technical output from pipeline scripts
    when troubleshooting is needed.
-5. **Results** — view the thermal image, ESRGAN before/after comparison,
+5. **Summary** ? review run duration, models, output formats, resolution,
+   status, and saved-file checks; open the output folder or Results.
+6. **Results** — view the thermal image, ESRGAN before/after comparison,
    Pix2Pix Colorized RGB, and saved `Pix2Pix_Preview.png`; open the generated
    PNG, GeoTIFF, or output folder.
-6. **About** — review the input bands, full project workflow, and generated
+7. **About** — review the input bands, full project workflow, and generated
    outputs.
+
+The **Summary** tab sits between Live Output and Results and opens after successful
+processing. Its dashboard shows scene, duration, configured models, generated
+RGB formats, actual RGB PNG dimensions, run status, and output folder. It also shows saved-file
+checks for enhanced thermal, RGB PNG, RGB GeoTIFF, and the comparison preview.
+Buttons open the output folder or Results. Failed and stopped runs are marked
+incomplete, and each new run resets the summary.
+
+The **Scene** tab checks SR_B2, SR_B3, SR_B4, and ST_B10 when the user clicks
+**Validate scene**. The metadata card stays hidden until validation and hides
+again when another scene is selected. Run processing becomes available after
+successful validation. Each band shows its readability status, dimensions
+(width by height), and CRS. Hover over a status for the source path or error.
+Missing, duplicate, unreadable, or CRS-less inputs block processing, as do
+mismatched visible-band dimensions, CRS, or pixel grids. Visible-band TIFFs
+must be in the selected folder; thermal TIFFs may also be in a subfolder,
+matching the processing scripts' search locations. Validate scene refreshes
+the checks. Header inspection does not scan raster pixel values.
 
 The **Live Output** tab sits beside **Processing**. The Processing tab shows
 tile-level progress when ESRGAN or Pix2Pix reports tile counts; other stages

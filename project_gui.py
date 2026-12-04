@@ -7,6 +7,7 @@ from html import escape
 import re
 import sys
 from threading import Event
+from time import monotonic
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QSize, QThread, QUrl, Qt, Signal, Slot
@@ -15,6 +16,7 @@ from PySide6.QtGui import (
     QColor,
     QDesktopServices,
     QIcon,
+    QImageReader,
     QPalette,
     QPixmap,
     QResizeEvent,
@@ -24,6 +26,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
     QHBoxLayout,
+    QGridLayout,
     QLabel,
     QListWidget,
     QMainWindow,
@@ -148,7 +151,10 @@ class ProjectWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.scene_directory: Path | None = None
+        self.scene_validated = False
         self.output_directory: Path | None = None
+        self.processing_started_at: float | None = None
+        self.summary_output_directory: Path | None = None
         self.pipeline_thread: QThread | None = None
         self.pipeline_worker: PipelineWorker | None = None
         self.cancel_event: Event | None = None
@@ -170,6 +176,7 @@ class ProjectWindow(QMainWindow):
         self._build_scene_tab()
         self._build_processing_tab()
         self._build_live_output_tab()
+        self._build_summary_tab()
         self._build_results_tab()
         self._build_about_tab()
         self._set_running(False)
@@ -183,8 +190,11 @@ class ProjectWindow(QMainWindow):
 
         hero = QHBoxLayout()
         hero.setSpacing(24)
-        intro = QVBoxLayout()
-        intro.setSpacing(12)
+        intro_panel = QFrame()
+        intro_panel.setObjectName("homeIntroPanel")
+        intro = QVBoxLayout(intro_panel)
+        intro.setContentsMargins(24, 24, 24, 24)
+        intro.setSpacing(16)
         eyebrow = QLabel("LANDSAT 8/9  ·  THERMAL + VISIBLE FUSION")
         eyebrow.setObjectName("eyebrow")
         title = QLabel("Infrared Image Colorization\nand Enhancement")
@@ -247,6 +257,14 @@ class ProjectWindow(QMainWindow):
         intro.addLayout(actions)
         intro.addWidget(self.home_scene_status)
         intro.addStretch(1)
+        workflow_caption = QLabel("FROM SATELLITE DATA TO VISUAL INSIGHT")
+        workflow_caption.setObjectName("eyebrow")
+        workflow_caption.setWordWrap(True)
+        intro.addWidget(workflow_caption)
+        workflow = QLabel("01  Prepare bands   /   02  Enhance thermal\n03  Align imagery   /   04  Generate RGB")
+        workflow.setObjectName("homeWorkflow")
+        workflow.setWordWrap(True)
+        intro.addWidget(workflow)
 
         image_information = QHBoxLayout()
         image_information.setSpacing(12)
@@ -258,6 +276,11 @@ class ProjectWindow(QMainWindow):
                 (
                     "Source: Landsat 8/9 ST_B10",
                     "Enhanced with ESRGAN before fusion",
+                ),
+                information=(
+                    ("Temperature preparation", "Scaled ST_B10 values are converted to Celsius and saved in a georeferenced thermal raster."),
+                    ("Thermal enhancement", "ESRGAN enhances the thermal image in tiles to handle large satellite scenes."),
+                    ("Spatial alignment", "The enhanced image is aligned to the reference grid before RGB-thermal fusion."),
                 ),
             ),
             1,
@@ -272,44 +295,39 @@ class ProjectWindow(QMainWindow):
                     "Output: 3-channel RGB PNG and GeoTIFF",
                 ),
                 accent=True,
+                information=(
+                    ("Visible + thermal guidance", "A four-channel Pix2Pix input combines visible bands with the aligned enhanced thermal image."),
+                    ("Detail preservation", "Overlapping tiles soften seams; blending with visible RGB helps retain clouds and fine structures."),
+                    ("Ready to explore", "View the colorized preview or open the GeoTIFF with its spatial reference in GIS software."),
+                ),
             ),
             1,
         )
-        hero.addLayout(intro, 5)
+        hero.addWidget(intro_panel, 5)
         hero.addLayout(image_information, 6)
 
         features_card = self._create_card("Key features")
         features = QHBoxLayout()
         features.setSpacing(14)
         feature_items = (
-            (QStyle.StandardPixmap.SP_DialogApplyButton, "Scene validation"),
-            (QStyle.StandardPixmap.SP_ArrowUp, "ESRGAN enhancement"),
-            (QStyle.StandardPixmap.SP_ComputerIcon, "Pix2Pix RGB-thermal fusion"),
-            (QStyle.StandardPixmap.SP_DialogSaveButton, "GeoTIFF and PNG export"),
+            "Scene validation",
+            "ESRGAN enhancement",
+            "Pix2Pix RGB-thermal fusion",
+            "GeoTIFF and PNG export",
         )
-        for icon_type, feature in feature_items:
+        for index, feature in enumerate(feature_items, start=1):
             tile = QFrame()
             tile.setObjectName("featureTile")
-            tile_layout = QVBoxLayout(tile)
-            tile_layout.setContentsMargins(8, 16, 8, 8)
-            tile_layout.setSpacing(5)
-            icon_label = QLabel()
-            icon_label.setObjectName("featureIcon")
+            tile_layout = QHBoxLayout(tile)
+            tile_layout.setContentsMargins(16, 16, 16, 16)
+            tile_layout.setSpacing(12)
+            icon_label = QLabel(f"{index:02d}")
+            icon_label.setObjectName("homeFeatureNumber")
+            icon_label.setFixedSize(40, 40)
             icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            icon_label.setPixmap(
-                self.style()
-                .standardIcon(icon_type)
-                .pixmap(42, 42)
-                .scaled(
-                    42,
-                    42,
-                    Qt.AspectRatioMode.KeepAspectRatio,
-                    Qt.TransformationMode.SmoothTransformation,
-                )
-            )
             label = QLabel(feature)
             label.setObjectName("featureItem")
-            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            label.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
             label.setWordWrap(True)
             tile_layout.addWidget(icon_label)
             tile_layout.addWidget(label, 1)
@@ -321,7 +339,7 @@ class ProjectWindow(QMainWindow):
         )
         footer.setObjectName("footerText")
         layout.addLayout(hero, 3)
-        layout.addWidget(features_card, 2)
+        layout.addWidget(features_card)
         layout.addWidget(footer, alignment=Qt.AlignmentFlag.AlignCenter)
         self.home_page = page
         self.tabs.addTab(page, "⌂  Home")
@@ -332,6 +350,7 @@ class ProjectWindow(QMainWindow):
         summary: str,
         details: tuple[str, ...],
         accent: bool = False,
+        information: tuple[tuple[str, str], ...] = (),
     ) -> QFrame:
         card = QFrame()
         card.setObjectName("homeImageCard")
@@ -339,15 +358,20 @@ class ProjectWindow(QMainWindow):
         card_layout.setContentsMargins(18, 18, 18, 18)
         card_layout.setSpacing(14)
         heading = QLabel(title)
-        heading.setObjectName(
-            "accentTag" if accent else "sectionTitle"
-        )
+        heading.setObjectName("homeColorHeading" if accent else "homeThermalHeading")
         heading.setWordWrap(True)
         summary_label = QLabel(summary)
         summary_label.setObjectName("homeInfoSummary")
         summary_label.setWordWrap(True)
         card_layout.addWidget(heading)
         card_layout.addWidget(summary_label)
+        for topic, explanation in information:
+            information_label = QLabel(
+                f"<b>{escape(topic)}</b><br>{escape(explanation)}"
+            )
+            information_label.setObjectName("homeInfoBody")
+            information_label.setWordWrap(True)
+            card_layout.addWidget(information_label)
         card_layout.addStretch(1)
         for detail in details:
             detail_label = QLabel(detail)
@@ -357,11 +381,7 @@ class ProjectWindow(QMainWindow):
         return card
 
     def _start_from_home(self) -> None:
-        if self.scene_directory is None:
-            self.tabs.setCurrentWidget(self.scene_page)
-            self._select_scene()
-            return
-        self._start_pipeline()
+        self.tabs.setCurrentWidget(self.scene_page)
 
     def _build_scene_tab(self) -> None:
         page = QWidget()
@@ -369,6 +389,13 @@ class ProjectWindow(QMainWindow):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(32, 30, 32, 30)
         layout.setSpacing(20)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        content = QWidget()
+        scroll.setWidget(content)
+        layout.addWidget(scroll)
+        layout = QVBoxLayout(content)
+        layout.setSpacing(18)
 
         title = QLabel(PROJECT_TITLE)
         title.setObjectName("pageTitle")
@@ -426,21 +453,46 @@ class ProjectWindow(QMainWindow):
         scene_card_layout.addWidget(self.validation_label)
         scene_card_layout.addLayout(action_row)
 
-        flow_card = self._create_card("02  Processing workflow")
-        flow_card_layout = flow_card.layout()
-        flow_label = QLabel(
-            "RGB preparation   →   Thermal preprocessing   →   ESRGAN   →   "
-            "Grid alignment   →   Pix2Pix fusion"
-        )
-        flow_label.setObjectName("workflowText")
-        flow_label.setWordWrap(True)
-        flow_card_layout.addWidget(flow_label)
+        band_card = self._create_card("Band checks and spatial metadata")
+        self.band_metadata_card = band_card
+        band_card.hide()
+        band_grid = QGridLayout()
+        band_grid.setHorizontalSpacing(18)
+        band_grid.setVerticalSpacing(12)
+        for column, text in enumerate(("Required band", "Check", "Dimensions (W x H)", "Coordinate reference system")):
+            header = QLabel(text)
+            header.setObjectName("sectionTitle")
+            header.setWordWrap(True)
+            band_grid.addWidget(header, 0, column)
+        self.band_metadata_labels: dict[str, tuple[QLabel, QLabel, QLabel]] = {}
+        for row, (band, name) in enumerate((
+            ("SR_B2", "Blue"), ("SR_B3", "Green"),
+            ("SR_B4", "Red"), ("ST_B10", "Thermal"),
+        ), start=1):
+            band_label = QLabel(f"{band} | {name}")
+            band_label.setObjectName("sectionTitle")
+            band_label.setWordWrap(True)
+            band_grid.addWidget(band_label, row, 0)
+            labels = tuple(QLabel(text) for text in ("Not checked", "--", "--"))
+            for column, label in enumerate(labels, start=1):
+                label.setWordWrap(True)
+                label.setTextFormat(Qt.TextFormat.PlainText)
+                label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+                band_grid.addWidget(label, row, column)
+            self.band_metadata_labels[band] = labels
+        band_grid.setColumnStretch(2, 1)
+        band_grid.setColumnStretch(3, 2)
+        band_card.layout().addLayout(band_grid)
+        metadata_note = QLabel("Dimensions and CRS are read from raster headers. Hover over a check to see its source file or error.")
+        metadata_note.setObjectName("mutedText")
+        metadata_note.setWordWrap(True)
+        band_card.layout().addWidget(metadata_note)
 
         layout.addWidget(title)
         layout.addWidget(eyebrow)
         layout.addWidget(description)
         layout.addWidget(scene_card)
-        layout.addWidget(flow_card)
+        layout.addWidget(band_card)
         layout.addWidget(self.open_output_button, alignment=Qt.AlignmentFlag.AlignLeft)
         layout.addStretch(1)
         self.scene_page = page
@@ -627,64 +679,225 @@ class ProjectWindow(QMainWindow):
         )
         self._clear_image(self.pix2pix_image_label, "Pix2Pix Colorized RGB")
         self._clear_image(self.preview_image_label, "Pix2Pix_Preview.png will appear here")
-    def _build_about_tab(self) -> None:
+
+    def _build_summary_tab(self) -> None:
         page = QWidget()
         page.setObjectName("page")
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(32, 30, 32, 30)
-        layout.setSpacing(16)
+        layout.setContentsMargins(26, 24, 26, 24)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        content = QWidget()
+        layout.addWidget(scroll)
+        scroll.setWidget(content)
+        layout = QVBoxLayout(content)
+        layout.setSpacing(18)
+        title = QLabel("Run Summary")
+        title.setObjectName("pageTitle")
+        layout.addWidget(title)
+        subtitle = QLabel("Your scene, processing details, and generated outputs at a glance.")
+        subtitle.setObjectName("mutedText")
+        subtitle.setWordWrap(True)
+        layout.addWidget(subtitle)
+        metrics = QGridLayout()
+        metrics.setSpacing(16)
+        self.summary_metrics: dict[str, QLabel] = {}
+        for index, (name, initial) in enumerate((
+            ("Scene", "No run yet"),
+            ("Duration", "Awaiting run"),
+            ("Models Used", "ESRGAN + Pix2Pix\nConfigured pipeline"),
+            ("Output Generated", "Awaiting run"),
+            ("Resolution", "Awaiting output"),
+            ("Status", "Ready to process"),
+        )):
+            tile = self._create_card(name)
+            value = QLabel(initial)
+            value.setObjectName("summaryMetric")
+            value.setWordWrap(True)
+            value.setMinimumHeight(60)
+            tile.layout().addWidget(value)
+            self.summary_metrics[name] = value
+            metrics.addWidget(tile, index // 3, index % 3)
+        for column in range(3):
+            metrics.setColumnStretch(column, 1)
+        layout.addLayout(metrics)
+        card = self._create_card("Output files")
+        self.summary_status = QLabel("Ready to process")
+        self.summary_status.setObjectName("sectionTitle")
+        card.layout().addWidget(self.summary_status)
+        self.summary_details = QLabel("Run a scene to see its processing time and saved outputs.")
+        self.summary_details.setWordWrap(True)
+        self.summary_details.setTextFormat(Qt.TextFormat.RichText)
+        card.layout().addWidget(self.summary_details)
+        folder_card = self._create_card("Output Folder")
+        self.summary_folder_label = QLabel("Available after successful processing.")
+        self.summary_folder_label.setObjectName("pathLabel")
+        self.summary_folder_label.setWordWrap(True)
+        self.summary_folder_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        folder_card.layout().addWidget(self.summary_folder_label)
+        actions = QHBoxLayout()
+        self.summary_open_button = QPushButton("Open output folder")
+        self.summary_open_button.setObjectName("primaryButton")
+        self.summary_open_button.setEnabled(False)
+        self.summary_open_button.clicked.connect(self._open_summary_folder)
+        self.summary_results_button = QPushButton("View results")
+        self.summary_results_button.setEnabled(False)
+        self.summary_results_button.clicked.connect(
+            lambda: self.tabs.setCurrentWidget(self.results_page)
+        )
+        actions.addWidget(self.summary_open_button)
+        actions.addWidget(self.summary_results_button)
+        actions.addStretch(1)
+        folder_card.layout().addLayout(actions)
+        layout.addWidget(card)
+        layout.addWidget(folder_card)
+        layout.addStretch(1)
+        self.summary_page = page
+        self.tabs.addTab(page, "Summary")
+
+    def _open_summary_folder(self) -> None:
+        if self.summary_output_directory is not None:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.summary_output_directory)))
+
+    def _update_summary(self, status: str, completed: bool = False) -> None:
+        self.summary_status.setText(status)
+        elapsed = (
+            max(0, int(monotonic() - self.processing_started_at))
+            if self.processing_started_at is not None else 0
+        )
+        minutes, seconds = divmod(elapsed, 60)
+        self.summary_metrics["Scene"].setText(self.scene_directory.name if self.scene_directory else "None")
+        self.summary_metrics["Duration"].setText(
+            f"{minutes} min {seconds} sec" if minutes else f"{seconds} seconds"
+        )
+        self.summary_metrics["Status"].setText("Completed" if completed else status)
+        self.summary_metrics["Models Used"].setText(
+            "ESRGAN + Pix2Pix" if completed else "ESRGAN + Pix2Pix\nConfigured pipeline"
+        )
+        self.summary_metrics["Output Generated"].setText("Awaiting completion" if status == "Processing in progress" else "Run incomplete")
+        self.summary_metrics["Resolution"].setText("Awaiting output" if status == "Processing in progress" else "Unavailable")
+        self.summary_folder_label.setText("Available after successful processing.")
+        rows = [
+            ("Scene", self.scene_directory.name if self.scene_directory else "None"),
+            ("Processing time", f"{minutes} min {seconds} sec"),
+        ]
+        folder = self.summary_output_directory
+        if completed and folder is not None:
+            self.summary_folder_label.setText(str(folder))
+            formats = []
+            for extension, name in (("png", "PNG"), ("tif", "GeoTIFF")):
+                output = folder / f"Pix2Pix_Colorized_RGB.{extension}"
+                if output.is_file() and output.stat().st_size > 0:
+                    formats.append(name)
+            self.summary_metrics["Output Generated"].setText(" + ".join(formats) or "No RGB outputs found")
+            size = QImageReader(str(folder / "Pix2Pix_Colorized_RGB.png")).size()
+            if size.isValid():
+                self.summary_metrics["Resolution"].setText(f"{size.width()} \u00d7 {size.height()} px")
+            for label, filename in (
+                ("Enhanced thermal", "Enhanced_Thermal/Enhanced_Thermal_Image.tif"),
+                ("RGB image", "Pix2Pix_Colorized_RGB.png"),
+                ("RGB GeoTIFF", "Pix2Pix_Colorized_RGB.tif"),
+                ("Comparison preview", "Pix2Pix_Preview.png"),
+            ):
+                path = folder / filename
+                saved = path.is_file() and path.stat().st_size > 0
+                rows.append((label, "Saved" if saved else "Missing or empty"))
+            rows.append(("Output folder", str(folder)))
+        elif status != "Processing in progress":
+            rows.append(("Outputs", "Run incomplete; partial files may remain. See Live Output for details."))
+        self.summary_details.setText(
+            "<table cellspacing='12'>" + "".join(
+                f"<tr><td><b>{escape(label)}</b></td><td>{escape(value)}</td></tr>"
+                for label, value in rows
+            ) + "</table>"
+        )
+        self.summary_open_button.setEnabled(completed and folder is not None and folder.is_dir())
+        self.summary_results_button.setEnabled(completed)
+
+    def _build_about_tab(self) -> None:
+        page = QWidget()
+        page.setObjectName("page")
+        outer = QVBoxLayout(page)
+        outer.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        outer.addWidget(scroll)
+        content = QWidget()
+        scroll.setWidget(content)
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(28, 24, 28, 24)
+        layout.setSpacing(18)
 
         title = QLabel("About this project")
         title.setObjectName("pageTitle")
-        summary = QLabel(
-            "This application enhances Landsat thermal imagery and combines "
-            "it with visible-band information to create an RGB–thermal fusion result."
-        )
-        summary.setObjectName("mutedText")
-        summary.setWordWrap(True)
-        inputs = self._create_card("Input data")
-        inputs.layout().addWidget(QLabel(
-            "Select one Landsat 8/9 scene folder containing SR_B2, SR_B3, "
-            "SR_B4, and ST_B10."
-        ))
-        workflow_card = self._create_card("Project workflow")
-        workflow_card.setObjectName("workflowCard")
-        workflow = QHBoxLayout()
-        workflow.setSpacing(5)
-        workflow_steps = (
-            "Landsat\nScene",
-            "RGB\nPreparation",
-            "Thermal\nPreprocessing",
-            "ESRGAN\nEnhancement",
-            "Pix2Pix\nFusion",
-            "RGB–Thermal\nOutput",
-        )
-        for index, step in enumerate(workflow_steps):
-            step_label = QLabel(step)
-            step_label.setObjectName("workflowStep")
-            step_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            step_label.setMinimumHeight(66)
-            workflow.addWidget(step_label, 1)
-            if index < len(workflow_steps) - 1:
-                arrow = QLabel("→")
-                arrow.setObjectName("workflowArrow")
-                workflow.addWidget(arrow)
-        workflow_card.layout().addLayout(workflow)
-        outputs = self._create_card("Outputs")
-        outputs.layout().addWidget(QLabel(
-            "Review the thermal image, ESRGAN comparison, colorized RGB image, "
-            "GeoTIFF, and saved comparison preview in Results."
-        ))
-        inputs.layout().itemAt(1).widget().setWordWrap(True)
-        outputs.layout().itemAt(1).widget().setWordWrap(True)
         layout.addWidget(title)
-        layout.addWidget(summary)
-        layout.addWidget(inputs)
-        layout.addWidget(workflow_card)
-        layout.addWidget(outputs)
+        intro = QFrame()
+        intro.setObjectName("homeIntroPanel")
+        intro_layout = QVBoxLayout(intro)
+        intro_layout.setContentsMargins(22, 20, 22, 20)
+        heading = QLabel("Turning thermal information into visual insight")
+        heading.setObjectName("sectionTitle")
+        heading.setWordWrap(True)
+        intro_layout.addWidget(heading)
+        story = QLabel(
+            "Thermal imagery reveals temperature patterns, while visible imagery "
+            "provides familiar color and texture. This project brings both together "
+            "to support clearer interpretation of Landsat scenes through thermal "
+            "enhancement and guided RGB generation."
+        )
+        story.setWordWrap(True)
+        intro_layout.addWidget(story)
+        layout.addWidget(intro)
+
+        sections = (
+            ("Project Objective", "Infrared Image Colorization and Enhancement for Improved Object Interpretation. "
+             "Enhance thermal imagery, combine it with visible-band guidance, and produce "
+             "a colorized RGB representation while retaining the spatial reference for GIS use."),
+            ("Dataset", "Landsat 8/9 scenes use SR_B2 (blue), SR_B3 (green), SR_B4 (red), and ST_B10 "
+             "(surface temperature). Each scene is stored separately. Shared training datasets "
+             "split complete scenes into training, validation, and test sets to avoid patch leakage. "
+             "The Pix2Pix dataset builder requires at least 10 valid scenes by default."),
+            ("Methodology", "01  Prepare visible RGB with contrast stretching.\n"
+             "02  Convert ST_B10 values to Celsius and prepare the thermal image.\n"
+             "03  Enhance thermal imagery with ESRGAN.\n"
+             "04  Align the enhanced thermal image to the reference pixel grid.\n"
+             "05  Fuse visible RGB and thermal guidance with Pix2Pix, blend overlapping tiles, and export results."),
+            ("Models", "ESRGAN enhances thermal imagery using a shared checkpoint and tiled inference. "
+             "Pix2Pix uses a four-channel U-Net generator and a conditional PatchGAN discriminator, "
+             "trained with adversarial and L1 reconstruction losses. Training runs separately from "
+             "desktop processing. Final compositing retains 70% of visible RGB to help preserve detail; "
+             "the result is an RGB-thermal fusion visualization."),
+            ("Outputs", "Preprocessed Celsius GeoTIFF and thermal PNG; enhanced and aligned thermal GeoTIFFs; "
+             "ESRGAN before/after comparison; Pix2Pix colorized RGB PNG and GeoTIFF; and a saved "
+             "two-panel preview. The RGB GeoTIFF carries the aligned raster's spatial reference. "
+             "The generated RGB image represents visual color, not a Celsius temperature measurement."),
+            ("Technology Stack", "Python and PySide6 power the desktop interface. PyTorch runs the models, "
+             "with CUDA support when available. Rasterio/GDAL handle geospatial raster processing; "
+             "NumPy, OpenCV, Pillow, and Matplotlib support image preparation and visualization. "
+             "Windowed processing and tiled inference help manage large scenes."),
+            ("Future Scope", "Add PSNR and SSIM evaluation on held-out scenes, compare against a visible "
+             "RGB baseline, and measure cloud/detail preservation. Explore LPIPS and FID evaluation, "
+             "test more unseen locations and seasons, and package the desktop application for "
+             "other Windows computers. Quantitative quality metrics are not implemented yet."),
+            ("Developer", "Developer and institution details have not been added yet."),
+        )
+        grid = QGridLayout()
+        grid.setSpacing(16)
+        for index, (name, description) in enumerate(sections):
+            card = self._create_card(name)
+            body = QLabel(description)
+            body.setWordWrap(True)
+            body.setTextFormat(Qt.TextFormat.PlainText)
+            body.setAlignment(Qt.AlignmentFlag.AlignTop)
+            card.layout().addWidget(body)
+            card.layout().addStretch(1)
+            grid.addWidget(card, index // 2, index % 2)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        layout.addLayout(grid)
         layout.addStretch(1)
         self.about_page = page
-        self.tabs.addTab(page, "ⓘ  About")
+        self.tabs.addTab(page, "About")
 
     def _image_panel(
         self,
@@ -752,7 +965,9 @@ class ProjectWindow(QMainWindow):
         self.home_scene_status.setText(f"Selected scene: {scene_name}")
         self.validation_label.setText("Scene selected. Validate it before processing.")
         self.validation_label.setStyleSheet("")
-        self.run_button.setEnabled(True)
+        self.scene_validated = False
+        self.band_metadata_card.hide()
+        self.run_button.setEnabled(False)
         self.open_output_button.setEnabled(False)
         self.open_thermal_image_button.setEnabled(False)
         self.open_esrgan_comparison_button.setEnabled(False)
@@ -769,15 +984,59 @@ class ProjectWindow(QMainWindow):
         if self.scene_directory is None:
             self.validation_label.setText("Select a scene folder first.")
             return False
+        import rasterio
+
+        self.band_metadata_card.show()
+        errors = []
+        rgb_metadata = []
         try:
-            validate_scene_inputs(self.scene_directory)
-        except (FileNotFoundError, OSError) as error:
-            self.validation_label.setText(str(error))
-            self.validation_label.setStyleSheet("color: #C96F4F;")
-            return False
-        self.validation_label.setText("Scene is valid: required Landsat bands found.")
-        self.validation_label.setStyleSheet("color: #6B7F5B;")
-        return True
+            files = sorted(path for path in self.scene_directory.rglob("*") if path.is_file())
+        except OSError as error:
+            files = []
+            errors.append(str(error))
+        for band, (check, dimensions, crs_label) in self.band_metadata_labels.items():
+            dimensions.setText("--")
+            crs_label.setText("--")
+            crs_label.setToolTip("")
+            check.setStyleSheet("color: #C96F4F; font-weight: 600;")
+            matches = [path for path in files if path.name.upper().endswith(f"{band}.TIF")
+                       and (band == "ST_B10" or path.parent == self.scene_directory)]
+            if len(matches) != 1:
+                message = "Missing" if not matches else "Multiple matches"
+                check.setText(message)
+                check.setToolTip("No matching input TIFF found." if not matches else "\n".join(str(p) for p in matches))
+                errors.append(f"{band}: {message.lower()}")
+                continue
+            path = matches[0]
+            try:
+                with rasterio.open(path) as source:
+                    dimensions.setText(f"{source.width} x {source.height} px")
+                    crs_label.setText(source.crs.to_string() if source.crs else "Not defined")
+                    crs_label.setToolTip(source.crs.to_wkt() if source.crs else "This raster has no CRS metadata.")
+                    if source.crs is None:
+                        check.setText("CRS missing")
+                        errors.append(f"{band}: CRS missing")
+                    else:
+                        check.setText("Ready")
+                        check.setStyleSheet("color: #496044; font-weight: 600;")
+                    if band != "ST_B10":
+                        rgb_metadata.append((source.width, source.height, source.crs, source.transform))
+                check.setToolTip(str(path))
+            except (rasterio.errors.RasterioError, OSError, ValueError) as error:
+                check.setText("Unreadable")
+                check.setToolTip(f"{path}\n{error}")
+                errors.append(f"{band}: unreadable raster")
+        if len(rgb_metadata) == 3 and any(item != rgb_metadata[0] for item in rgb_metadata[1:]):
+            errors.append("Visible bands have different dimensions, CRS, or pixel grids")
+        valid = not errors
+        self.scene_validated = valid
+        self.validation_label.setText(
+            "Scene ready: all four bands are readable, with CRS metadata and matching visible-band grids."
+            if valid else "Scene needs attention: " + "; ".join(errors)
+        )
+        self.validation_label.setStyleSheet("color: #496044;" if valid else "color: #C96F4F;")
+        self.run_button.setEnabled(valid and self.pipeline_thread is None)
+        return valid
 
     def _start_pipeline(self) -> None:
         if not self._validate_scene() or self.scene_directory is None:
@@ -790,6 +1049,9 @@ class ProjectWindow(QMainWindow):
             return
 
         self._reset_stage_rows()
+        self.processing_started_at = monotonic()
+        self.summary_output_directory = None
+        self._update_summary("Processing in progress")
         self.progress_bar.setValue(0)
         self.current_stage_label.setText("Starting pipeline...")
         self.log_view.clear()
@@ -928,15 +1190,18 @@ class ProjectWindow(QMainWindow):
             self._on_pipeline_cancelled()
             return
         self.output_directory = Path(output_directory)
+        self.summary_output_directory = self.output_directory
+        self._update_summary("Processing complete", completed=True)
         self.current_stage_label.setText("Pipeline completed successfully.")
         self.progress_bar.setValue(len(STAGES))
         self.results_status.setText(f"Outputs saved to: {self.output_directory}")
         self._add_activity("All processing stages completed successfully.")
         self._load_results()
-        self.tabs.setCurrentWidget(self.results_page)
+        self.tabs.setCurrentWidget(self.summary_page)
 
     @Slot(str)
     def _on_pipeline_failed(self, error_message: str) -> None:
+        self._update_summary("Processing failed")
         self.current_stage_label.setText("Pipeline failed.")
         self.results_status.setText(
             "Processing did not finish. Review the error and live output."
@@ -952,6 +1217,7 @@ class ProjectWindow(QMainWindow):
 
     @Slot()
     def _on_pipeline_cancelled(self) -> None:
+        self._update_summary("Processing stopped")
         self.cancel_button.setEnabled(False)
         for stage_name, status in self.stage_states.items():
             if status == "started":
@@ -1045,7 +1311,7 @@ class ProjectWindow(QMainWindow):
         self.home_select_scene_button.setEnabled(not running)
         self.home_start_button.setEnabled(not running)
         self.validate_button.setEnabled(not running)
-        self.run_button.setEnabled(not running and self.scene_directory is not None)
+        self.run_button.setEnabled(not running and self.scene_directory is not None and self.scene_validated)
         self.cancel_button.setEnabled(running)
         self.cancel_button.setText("Stop processing")
 
@@ -1139,12 +1405,44 @@ def apply_theme(application: QApplication) -> None:
             font-weight: 700;
             color: #2E3A2F;
         }
+        QLabel#summaryMetric {
+            color: #36513C;
+            font-size: 17pt;
+            font-weight: 650;
+            padding: 8px 0;
+        }
         QLabel#homeTitle {
-            font-size: 25pt;
+            font-size: 23pt;
             font-weight: 750;
             color: #2E3A2F;
         }
         QLabel#projectLogo { background: transparent; }
+        QFrame#homeIntroPanel {
+            background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+                stop:0 #E8EEDF, stop:1 #F2F1E7);
+            border: 1px solid #D5DFCA;
+            border-radius: 18px;
+        }
+        QLabel#homeWorkflow {
+            color: #52634B;
+            font-size: 10pt;
+            padding: 10px 0;
+        }
+        QLabel#homeFeatureNumber {
+            color: #496044;
+            background: #E4EBD9;
+            border-radius: 12px;
+            font-size: 12pt;
+            font-weight: 700;
+        }
+        QLabel#homeThermalHeading, QLabel#homeColorHeading {
+            border-radius: 9px;
+            padding: 10px 12px;
+            font-size: 11pt;
+            font-weight: 700;
+        }
+        QLabel#homeThermalHeading { color: #36513C; background: #E8EEDF; }
+        QLabel#homeColorHeading { color: #9A4F35; background: #F6E6DC; }
         QLabel#homeSubtitle {
             color: #667064;
             font-size: 13pt;
@@ -1203,7 +1501,7 @@ def apply_theme(application: QApplication) -> None:
         QFrame#homeImageCard {
             background: #FFFEFA;
             border: 1px solid #D9C9B2;
-            border-radius: 12px;
+            border-radius: 16px;
         }
         QFrame#featureTile {
             background: #F2EEE3;
@@ -1229,6 +1527,13 @@ def apply_theme(application: QApplication) -> None:
         QLabel#homeInfoSummary {
             color: #687064;
             font-size: 11pt;
+        }
+        QLabel#homeInfoBody {
+            color: #43533E;
+            font-size: 10pt;
+            background: #F7F5EE;
+            border-radius: 7px;
+            padding: 8px 10px;
         }
         QLabel#homeInfoDetail {
             color: #43533E;
