@@ -122,22 +122,30 @@ Launch the application from the project directory:
 C:\Python314\python.exe .\project_gui.py
 ```
 
-The GUI has four tabs:
+The GUI has six navigation screens, styled with a forest-green, sage, warm
+beige, terracotta, and soft-ivory palette:
 
-1. **Scene** — select a scene folder, validate the required bands, start
+1. **Home** — project overview, workflow, feature summary, scene shortcut, and
+   information about the Landsat thermal input and RGB–thermal fusion output.
+2. **Scene** — select a scene folder, validate the required bands, start
    processing, and open the output folder.
-2. **Processing** — view overall and tile-level progress, current-stage
+3. **Processing** — view overall and tile-level progress, current-stage
    details, stage status, scene/output paths, and recent activity.
-3. **Live Output** — view the full technical output from pipeline scripts
+4. **Live Output** — view the full technical output from pipeline scripts
    when troubleshooting is needed.
-4. **Results** — view the thermal image, ESRGAN before/after comparison,
+5. **Results** — view the thermal image, ESRGAN before/after comparison,
    Pix2Pix Colorized RGB, and saved `Pix2Pix_Preview.png`; open the generated
    PNG, GeoTIFF, or output folder.
+6. **About** — review the input bands, processing steps, and generated outputs.
 
 The **Live Output** tab sits beside **Processing**. The Processing tab shows
 tile-level progress when ESRGAN or Pix2Pix reports tile counts; other stages
 show that they are running without inventing a percentage. Its recent
 activity feed summarizes stage starts, completions, and comparison saving.
+
+The Home header and application window use `assets/infrared_project_logo.png`.
+The desktop shortcut uses a multi-resolution `.ico` generated from that same
+logo.
 
 Each of the three result-image cards has its own button to open that image in
 the system's default viewer. Additional buttons open the Pix2Pix GeoTIFF and
@@ -149,9 +157,11 @@ suppresses the standalone Tkinter preview window but still generates the
 saved two-panel preview. Full pipeline runs save the ESRGAN before/after
 comparison without opening its blocking Matplotlib window, so processing
 continues through thermal alignment and Pix2Pix. The GUI displays results
-including the ESRGAN comparison when processing completes. Closing the window during a running stage is
-prevented; cancellation is not provided because the processing scripts do
-not yet support safe cancellation.
+including the ESRGAN comparison when processing completes. While processing,
+the **Stop processing** button asks for confirmation before terminating the
+active stage and its child-process tree. Cancellation may leave partial output
+files; the current run will not be reported as successful. Closing the window
+during a running stage remains prevented.
 
 The GUI supports normal inference only. Dataset preparation and training
 remain separate, explicit command-line operations. Rebuilding an existing
