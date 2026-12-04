@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Callable, Literal
 
 from scene_selection import select_scene_directory
 
@@ -20,6 +21,16 @@ STAGES = (
 
 
 REQUIRED_BANDS = ("SR_B2", "SR_B3", "SR_B4", "ST_B10")
+StageStatus = Literal["started", "completed", "failed"]
+StageCallback = Callable[[str, StageStatus, int, int], None]
+OutputCallback = Callable[[str], None]
+
+
+def _print_console(message: str) -> None:
+    """Print safely when the Windows console cannot represent all Unicode."""
+    encoding = sys.stdout.encoding or "utf-8"
+    printable_message = message.encode(encoding, errors="replace").decode(encoding)
+    print(printable_message, flush=True)
 
 
 def validate_scene_inputs(scene_directory: Path) -> None:
@@ -42,24 +53,86 @@ def validate_scene_inputs(scene_directory: Path) -> None:
         )
 
 
-def main() -> None:
-    scene_directory = select_scene_directory()
+def run_pipeline(
+    scene_directory: Path,
+    stage_callback: StageCallback | None = None,
+    output_callback: OutputCallback | None = None,
+    show_preview: bool = False,
+) -> Path:
+    """Run all processing stages for a scene and return its Output directory.
+
+    Call this function from a GUI worker thread. Callbacks run synchronously
+    in that worker thread and should forward events to the GUI using its
+    thread-safe signal mechanism.
+    """
+    scene_directory = scene_directory.expanduser().resolve()
+    if not scene_directory.is_dir():
+        raise FileNotFoundError(f"Scene directory does not exist: {scene_directory}")
     validate_scene_inputs(scene_directory)
     environment = os.environ.copy()
     environment["INFRARED_SCENE_DIRECTORY"] = str(scene_directory)
+    environment["INFRARED_SHOW_PREVIEW"] = "1" if show_preview else "0"
+    environment["PYTHONUNBUFFERED"] = "1"
+    environment["PYTHONIOENCODING"] = "utf-8"
 
     project_directory = Path(__file__).resolve().parent
-    for stage_name, script_name in STAGES:
-        print(f"\n{'=' * 60}\nStarting {stage_name}\n{'=' * 60}")
-        subprocess.run(
-            [sys.executable, str(project_directory / script_name)],
-            cwd=project_directory,
-            env=environment,
-            check=True,
-        )
-        print(f"\nCompleted: {stage_name}")
+    total_stages = len(STAGES)
+    for stage_number, (stage_name, script_name) in enumerate(STAGES, start=1):
+        message = f"Starting {stage_name} ({stage_number}/{total_stages})"
+        _print_console(f"\n{'=' * 60}\n{message}\n{'=' * 60}")
+        if output_callback is not None:
+            output_callback(message)
+        if stage_callback is not None:
+            stage_callback(stage_name, "started", stage_number, total_stages)
 
-    print(f"\nPipeline completed successfully for {scene_directory}.")
+        command = [sys.executable, str(project_directory / script_name)]
+        try:
+            process = subprocess.Popen(
+                command,
+                cwd=project_directory,
+                env=environment,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                bufsize=1,
+            )
+        except OSError:
+            if stage_callback is not None:
+                stage_callback(stage_name, "failed", stage_number, total_stages)
+            raise
+        if process.stdout is None:
+            raise RuntimeError(f"Unable to capture output from {script_name}.")
+        with process.stdout:
+            for line in process.stdout:
+                output_line = line.rstrip("\r\n")
+                _print_console(output_line)
+                if output_callback is not None:
+                    output_callback(output_line)
+        return_code = process.wait()
+        if return_code != 0:
+            if stage_callback is not None:
+                stage_callback(stage_name, "failed", stage_number, total_stages)
+            raise subprocess.CalledProcessError(return_code, command)
+
+        message = f"Completed {stage_name} ({stage_number}/{total_stages})"
+        _print_console(f"\n{message}")
+        if output_callback is not None:
+            output_callback(message)
+        if stage_callback is not None:
+            stage_callback(stage_name, "completed", stage_number, total_stages)
+
+    output_directory = scene_directory / "Output"
+    message = f"Pipeline completed successfully for {scene_directory}."
+    _print_console(f"\n{message}")
+    if output_callback is not None:
+        output_callback(message)
+    return output_directory
+
+
+def main() -> None:
+    run_pipeline(select_scene_directory())
 
 
 if __name__ == "__main__":

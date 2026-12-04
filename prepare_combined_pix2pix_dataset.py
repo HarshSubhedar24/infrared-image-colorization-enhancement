@@ -7,6 +7,7 @@ import os
 import random
 import shutil
 from pathlib import Path
+from typing import Callable
 
 import numpy as np
 import rasterio
@@ -43,6 +44,7 @@ def prepare_combined_pix2pix_dataset(
     patch_size: int = PATCH_SIZE,
     seed: int = RANDOM_SEED,
     minimum_scenes: int = MIN_SCENES,
+    confirm_rebuild: Callable[[Path], bool] | None = None,
 ) -> Path:
     """Build paired patches from all valid scene directories below ``scenes_root``."""
     if patch_size <= 0:
@@ -88,6 +90,16 @@ def prepare_combined_pix2pix_dataset(
     if output_root.exists():
         if output_root.is_file():
             raise FileExistsError(f"Dataset output is a file: {output_root}")
+        if confirm_rebuild is None:
+            raise RuntimeError(
+                f"Dataset already exists at {output_root}. "
+                "A confirmation callback is required before rebuilding it."
+            )
+        if not confirm_rebuild(output_root):
+            raise RuntimeError(
+                f"Dataset rebuild cancelled; existing data was left unchanged: "
+                f"{output_root}"
+            )
         shutil.rmtree(output_root)
     output_root.mkdir(parents=True)
 
@@ -241,7 +253,19 @@ def _write_preview(output_root: Path, split_name: str) -> None:
 def main() -> None:
     scenes_root = select_scene_root_directory()
     output_root = default_output_root()
-    prepare_combined_pix2pix_dataset(scenes_root, output_root)
+
+    def confirm_rebuild(dataset_path: Path) -> bool:
+        answer = input(
+            f"This will recreate {dataset_path} and remove its existing "
+            "generated contents. Continue? [y/N]: "
+        )
+        return answer.strip().lower() in {"y", "yes"}
+
+    prepare_combined_pix2pix_dataset(
+        scenes_root,
+        output_root,
+        confirm_rebuild=confirm_rebuild,
+    )
 
 
 if __name__ == "__main__":

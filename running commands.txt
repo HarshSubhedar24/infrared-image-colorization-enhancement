@@ -4,6 +4,25 @@ Run all processing stages with one scene selection:
 
 C:\Python314\python.exe .\run_pipeline.py
 
+The ESRGAN before/after comparison is saved to the scene output folder
+without opening a blocking preview window, so processing continues through
+Pix2Pix. The GUI displays the results after processing completes.
+
+LAUNCH THE DESKTOP GUI
+
+Install the GUI dependency once:
+
+C:\Python314\python.exe -m pip install -r .\requirements-gui.txt
+
+Launch the interface:
+
+C:\Python314\python.exe .\project_gui.py
+
+The GUI has Scene, Processing, and Results tabs. It runs scene processing in
+a background worker, shows stage updates and logs, and displays the generated
+thermal and Pix2Pix images. Model training remains a separate command-line
+workflow.
+
 The pipeline asks for the scene once, then runs these stages automatically:
 
 1. RGB generation

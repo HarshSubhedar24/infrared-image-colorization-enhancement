@@ -5,7 +5,7 @@ from __future__ import annotations
 import importlib
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import cv2
 import numpy as np
@@ -216,8 +216,9 @@ def train_pix2pix(
     base_channels: int = 64,
     mixed_precision: bool = True,
     resume_checkpoint: Path | None = None,
+    progress_callback: Callable[[dict[str, float | int]], None] | None = None,
 ) -> Path:
-    """Train Pix2Pix and save the latest and best checkpoints."""
+    """Train Pix2Pix and optionally report completed epoch metrics."""
     torch, _ = _load_torch()
     if epochs <= 0 or batch_size <= 0 or learning_rate <= 0 or lambda_l1 <= 0:
         raise ValueError("epochs, batch_size, learning_rate, and lambda_l1 must be positive.")
@@ -344,6 +345,8 @@ def train_pix2pix(
             f"D: {epoch_record['discriminator_loss']:.4f} | "
             f"Val L1: {validation_loss:.4f}"
         )
+        if progress_callback is not None:
+            progress_callback(epoch_record)
 
     return checkpoint_directory / "pix2pix_best.pt"
 

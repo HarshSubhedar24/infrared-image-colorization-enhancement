@@ -679,8 +679,9 @@ def show_thermal_comparison(
     enhanced_path: Path,
     preview_size: int = 1200,
     comparison_path: Path | None = None,
+    show_window: bool = True,
 ) -> None:
-    """Save and display original and enhanced thermal images with dimensions."""
+    """Save the thermal comparison and optionally display it in a window."""
     if preview_size <= 0:
         raise ValueError("preview_size must be positive.")
     if comparison_path is None:
@@ -747,7 +748,10 @@ def show_thermal_comparison(
     )
     figure.savefig(comparison_path, dpi=150, bbox_inches="tight")
     print(f"Comparison preview saved: {comparison_path}")
-    plt.show()
+    if show_window:
+        plt.show()
+    else:
+        plt.close(figure)
 
 
 @dataclass(frozen=True)

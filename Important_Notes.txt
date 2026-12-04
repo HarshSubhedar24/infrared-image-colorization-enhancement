@@ -152,19 +152,22 @@ Retraining is only required when:
     - Fine-tuning is intentionally required.
 
 FINAL USER EXPERIENCE
----------------------
+----------------------
 
-The intended final GUI workflow is:
+The PySide6 desktop GUI is implemented in `project_gui.py`. Its workflow is:
 
-    1. Install the application.
-    2. Launch the GUI.
+    1. Install project dependencies and requirements-gui.txt.
+    2. Launch project_gui.py.
     3. Select a Landsat scene folder using the Windows folder picker.
-    4. The application verifies or obtains the required models.
-    5. The pipeline runs automatically.
-    6. The user receives enhanced thermal and colorized RGB outputs.
+    4. Validate the required Landsat bands.
+    5. Run processing and follow per-stage status and streamed logs.
+    6. View thermal, Pix2Pix RGB, and saved comparison preview outputs.
+    7. Open the output folder or generated PNG/GeoTIFF.
 
-Users should never be required to manually locate and copy model checkpoints
-from the developer's device.
+The app runs the pipeline in a worker thread and does not freeze during
+processing. It prevents closing while a stage is running; safe cancellation
+is not implemented yet. Model checkpoint bundling or downloading remains a
+packaging task before distributing the app to other computers.
 
 ESRGAN INFERENCE TIME AND SCENE PROCESSING
 ------------------------------------------
@@ -229,12 +232,32 @@ The normal pipeline currently runs these processing stages:
     Thermal preprocessing
     ESRGAN inference
     Pix2Pix thermal alignment
-    Pix2Pix dataset preparation
+    Four-channel Pix2Pix inference
 
-The shared checkpoint is reused, but inference still runs for each selected
-scene because each scene requires its own enhanced raster. A future pipeline
-improvement can add output-exists checks to skip completed inference
-automatically.
+The per-scene runner exposes a callable `run_pipeline(scene_directory, ...)`
+API for future GUI use. It accepts stage and output callbacks, reports child
+process output as it runs, and can disable the standalone preview window while
+still saving `Pix2Pix_Preview.png`. The full pipeline saves the ESRGAN
+comparison without opening its blocking Matplotlib window, allowing
+processing to continue through thermal alignment and Pix2Pix. Call it from a
+GUI worker thread and forward callback updates to the UI with the framework's
+thread-safe signals.
+
+The shared checkpoints are reused, but inference still runs for each scene
+because each scene requires its own enhanced and colorized outputs.
+
+GUI integration APIs:
+
+    - run_pipeline.py: run_pipeline(scene_directory, stage_callback,
+      output_callback, show_preview)
+    - prepare_combined_pix2pix_dataset.py:
+      prepare_combined_pix2pix_dataset(..., confirm_rebuild=callback)
+    - pix2pix_model.py: train_pix2pix(..., progress_callback=callback)
+
+Dataset preparation and model training remain separate user-triggered
+operations. Rebuilding an existing combined Pix2Pix dataset now requires an
+explicit confirmation callback; the standalone command asks the user before
+removing generated dataset contents.
 
 Possible inference speed improvements include:
 

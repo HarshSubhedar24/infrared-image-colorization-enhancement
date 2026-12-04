@@ -83,8 +83,8 @@ Landsat 8/9 scene
 | Automatic Pix2Pix stage in main pipeline | Complete |
 | Thermal/RGB preview window | Complete |
 | Saved Pix2Pix preview image | Complete |
+| PySide6 desktop GUI for scene processing and results | Implemented |
 | PSNR/SSIM/LPIPS/FID evaluation | Not implemented |
-| Final project GUI | Not implemented |
 
 ## Repository files
 
@@ -104,7 +104,57 @@ Landsat 8/9 scene
 | `train_pix2pix.py` | Trains the shared Pix2Pix model. |
 | `run_pix2pix_inference.py` | Runs tiled Pix2Pix inference and creates the interactive and saved previews. |
 | `pix2pix_dataset_preparation.py` | Creates optional per-scene paired Pix2Pix patches. |
+| `project_gui.py` | PySide6 desktop application for scene selection, processing progress/logs, and result viewing. |
+| `requirements-gui.txt` | PySide6 dependency for the desktop application. |
 | `running commands.txt` | Windows command reference for the workflow. |
+
+## Desktop GUI
+
+Install the GUI dependency:
+
+```powershell
+C:\Python314\python.exe -m pip install -r .\requirements-gui.txt
+```
+
+Launch the application from the project directory:
+
+```powershell
+C:\Python314\python.exe .\project_gui.py
+```
+
+The GUI has three tabs:
+
+1. **Scene** — select a scene folder, validate the required bands, start
+   processing, and open the output folder.
+2. **Processing** — view stage status, overall stage progress, and streamed
+   child-process logs.
+3. **Results** — view the thermal image, ESRGAN before/after comparison,
+   Pix2Pix Colorized RGB, and saved `Pix2Pix_Preview.png`; open the generated
+   PNG, GeoTIFF, or output folder.
+
+Each of the three result-image cards has its own button to open that image in
+the system's default viewer. Additional buttons open the Pix2Pix GeoTIFF and
+the complete output folder.
+
+The pipeline runs in a `QThread` worker so raster processing does not block
+the interface. Updates are sent to the GUI through Qt signals. The GUI
+suppresses the standalone Tkinter preview window but still generates the
+saved two-panel preview. Full pipeline runs save the ESRGAN before/after
+comparison without opening its blocking Matplotlib window, so processing
+continues through thermal alignment and Pix2Pix. The GUI displays results
+including the ESRGAN comparison when processing completes. Closing the window during a running stage is
+prevented; cancellation is not provided because the processing scripts do
+not yet support safe cancellation.
+
+The GUI supports normal inference only. Dataset preparation and training
+remain separate, explicit command-line operations. Rebuilding an existing
+Pix2Pix dataset requires confirmation before its generated contents are
+replaced.
+
+For code that needs the pipeline without the GUI, `run_pipeline.py` still
+exposes `run_pipeline(scene_directory, stage_callback, output_callback,
+show_preview)`. Dataset preparation accepts a `confirm_rebuild` callback, and
+`train_pix2pix` accepts an optional epoch `progress_callback`.
 
 ## Scene input requirements
 
@@ -150,7 +200,10 @@ The stages run in this order:
 4. **Thermal/RGB alignment** using `align_enhanced_thermal.py`.
 5. **Pix2Pix inference** using the existing four-channel checkpoint.
 
-The pipeline does not prepare training datasets or retrain either model.
+The pipeline saves the ESRGAN before/after comparison image but does not open
+its blocking preview window, allowing the remaining stages to continue.
+The GUI shows the generated results when the pipeline completes. The
+pipeline does not prepare training datasets or retrain either model.
 Training is performed separately.
 
 ## Per-scene output layout
@@ -541,6 +594,7 @@ Main dependencies:
 - Matplotlib
 - PyTorch
 - Tkinter for the preview window
+- PySide6 for the desktop GUI
 
 CUDA-enabled PyTorch is recommended for model training and inference.
 
@@ -553,7 +607,7 @@ CUDA-enabled PyTorch is recommended for model training and inference.
   final image is not produced exclusively by the generator.
 - Model quality depends on scene diversity, alignment accuracy, checkpoint
   quality, training duration, and available GPU memory.
-- The final project GUI and automated evaluation report are not implemented.
+- Quantitative evaluation report is not implemented.
 
 ## Recommended next steps
 
@@ -562,4 +616,4 @@ CUDA-enabled PyTorch is recommended for model training and inference.
    target.
 3. Add cloud/detail preservation statistics to evaluation.
 4. Test the complete pipeline on multiple unseen scenes.
-5. Add a final project GUI after evaluation is stable.
+5. Package and test the desktop GUI on a separate Windows computer.

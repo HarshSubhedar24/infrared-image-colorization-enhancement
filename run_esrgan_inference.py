@@ -75,4 +75,5 @@ show_thermal_comparison(
     THERMAL_IMAGE,
     enhanced_image,
     comparison_path=OUTPUT_IMAGE.parent / "Thermal_Before_After_Comparison.png",
+    show_window=os.environ.get("INFRARED_SHOW_PREVIEW", "1") != "0",
 )
