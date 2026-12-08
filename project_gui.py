@@ -10,14 +10,16 @@ from threading import Event
 from time import monotonic
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QSize, QThread, QUrl, Qt, Signal, Slot
+from PySide6.QtCore import QObject, QPointF, QRectF, QSize, QThread, QUrl, Qt, Signal, Slot
 from PySide6.QtGui import (
     QCloseEvent,
     QColor,
     QDesktopServices,
     QIcon,
-    QImageReader,
     QPalette,
+    QPainter,
+    QPainterPath,
+    QPen,
     QPixmap,
     QResizeEvent,
 )
@@ -27,6 +29,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QGridLayout,
+    QLayout,
     QLabel,
     QListWidget,
     QMainWindow,
@@ -34,6 +37,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QStyle,
     QTabBar,
     QTabWidget,
@@ -50,10 +54,11 @@ from run_pipeline import (
 )
 
 
-PROJECT_TITLE = "Infrared Image Colorization and Enhancement"
-PROJECT_LOGO_PATH = (
-    Path(__file__).resolve().parent / "assets" / "infrared_project_logo.png"
-)
+PROJECT_TITLE = "Landsat Imaging Lab"
+PROJECT_LOGO_PATHS = {
+    "dark": Path(__file__).resolve().parent / "assets" / "infrared_logo_dark.png",
+    "light": Path(__file__).resolve().parent / "assets" / "infrared_logo_light.png",
+}
 STAGE_DESCRIPTIONS = {
     "RGB preparation": "Combining Landsat B2, B3, and B4 into the visible RGB image.",
     "Thermal preprocessing": "Converting and preparing the Landsat ST_B10 thermal band.",
@@ -105,6 +110,8 @@ class ImagePreview(QLabel):
         super().__init__(placeholder)
         self._source_pixmap: QPixmap | None = None
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        # Let the layout size the viewport; scaled pixmaps must not resize it.
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
 
     def set_image(self, image_path: Path, fallback: str) -> None:
         pixmap = QPixmap(str(image_path))
@@ -131,20 +138,28 @@ class ImagePreview(QLabel):
             return
         self.setPixmap(
             self._source_pixmap.scaled(
-                self.size(),
+                self.contentsRect().size(),
                 Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation,
             )
         )
 
 
-class FullWidthTabBar(QTabBar):
-    def sizeHint(self) -> QSize:
-        hint = super().sizeHint()
-        parent = self.parentWidget()
-        if parent is None:
-            return hint
-        return QSize(max(hint.width(), parent.width()), hint.height())
+class HeroImage(ImagePreview):
+    """Fill the Home image area without distorting the scene."""
+
+    def _update_scaled_image(self) -> None:
+        if self._source_pixmap is None:
+            return
+        scaled = self._source_pixmap.scaled(
+            self.size(), Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+        self.setPixmap(scaled.copy(
+            max(0, (scaled.width() - self.width()) // 2),
+            max(0, (scaled.height() - self.height()) // 2),
+            self.width(), self.height(),
+        ))
 
 
 class ProjectWindow(QMainWindow):
@@ -159,9 +174,14 @@ class ProjectWindow(QMainWindow):
         self.pipeline_worker: PipelineWorker | None = None
         self.cancel_event: Event | None = None
         self.stage_states: dict[str, str] = {}
-        self.project_logo = QPixmap(str(PROJECT_LOGO_PATH))
-        if self.project_logo.isNull():
-            raise FileNotFoundError(f"Unable to load project logo: {PROJECT_LOGO_PATH}")
+        self.theme_logos = {}
+        for theme, path in PROJECT_LOGO_PATHS.items():
+            pixmap = QPixmap(str(path))
+            if pixmap.isNull():
+                raise FileNotFoundError(f"Unable to load project logo: {path}")
+            self.theme_logos[theme] = pixmap
+        dark = QApplication.instance().property("darkMode") is not False
+        self.project_logo = self.theme_logos["dark" if dark else "light"]
 
         self.setWindowTitle(PROJECT_TITLE)
         self.setWindowIcon(QIcon(self.project_logo))
@@ -169,9 +189,30 @@ class ProjectWindow(QMainWindow):
         self.setMinimumSize(1000, 680)
 
         self.tabs = QTabWidget()
-        self.tabs.setTabBar(FullWidthTabBar(self.tabs))
-        self.tabs.tabBar().setExpanding(True)
-        self.setCentralWidget(self.tabs)
+        self.tabs.tabBar().hide()
+        self.navigation_bar = QTabBar()
+        self.navigation_bar.setExpanding(True)
+        self.navigation_bar.setDrawBase(False)
+        self.theme_toggle = QPushButton()
+        self.theme_toggle.setObjectName("themeToggle")
+        self.theme_toggle.setCheckable(True)
+        self.theme_toggle.setFixedSize(40, 40)
+        self.theme_toggle.setIconSize(QSize(24, 24))
+        self.theme_toggle.setAccessibleName("Switch between light and dark themes")
+        self.header_controls = QFrame()
+        self.header_controls.setObjectName("headerControls")
+        header_layout = QHBoxLayout(self.header_controls)
+        header_layout.setContentsMargins(0, 0, 10, 0)
+        header_layout.setSpacing(0)
+        header_layout.addWidget(self.navigation_bar, 1)
+        header_layout.addWidget(self.theme_toggle, 0, Qt.AlignmentFlag.AlignVCenter)
+        central = QWidget()
+        central_layout = QVBoxLayout(central)
+        central_layout.setContentsMargins(0, 0, 0, 0)
+        central_layout.setSpacing(0)
+        central_layout.addWidget(self.header_controls)
+        central_layout.addWidget(self.tabs, 1)
+        self.setCentralWidget(central)
         self._build_home_tab()
         self._build_scene_tab()
         self._build_processing_tab()
@@ -179,206 +220,183 @@ class ProjectWindow(QMainWindow):
         self._build_summary_tab()
         self._build_results_tab()
         self._build_about_tab()
+        for index in range(self.tabs.count()):
+            self.navigation_bar.addTab(self.tabs.tabText(index))
+        self.navigation_bar.currentChanged.connect(self.tabs.setCurrentIndex)
+        self.tabs.currentChanged.connect(self.navigation_bar.setCurrentIndex)
         self._set_running(False)
+        app = QApplication.instance()
+        self.theme_toggle.setChecked(app.property("darkMode") is False)
+        self._update_theme_toggle(self.theme_toggle.isChecked())
+        self.theme_toggle.toggled.connect(self._toggle_theme)
+
+    def _toggle_theme(self, light_mode: bool) -> None:
+        apply_theme(QApplication.instance(), dark=not light_mode)
+        self._update_project_logo(light_mode)
+        self._update_theme_toggle(light_mode)
+        # Refresh inline status colors and HTML without resetting run state.
+        for label in (self.validation_label, *(labels[0] for labels in self.band_metadata_labels.values())):
+            style = label.styleSheet()
+            for old in ("#86EFAC", "#167347"):
+                style = style.replace(old, self._status_color(True))
+            for old in ("#FDA4AF", "#B4233B"):
+                style = style.replace(old, self._status_color(False))
+            label.setStyleSheet(style)
+        self._render_stage_rows()
+
+    def _update_project_logo(self, light_mode: bool) -> None:
+        self.project_logo = self.theme_logos["light" if light_mode else "dark"]
+        self.home_logo_label.setPixmap(self.project_logo.scaled(
+            44, 44, Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        ))
+        self.setWindowIcon(QIcon(self.project_logo))
+
+    def _update_theme_toggle(self, light_mode: bool) -> None:
+        # Painted icons share an exact center, independent of font baselines.
+        pixmap = QPixmap(48, 48)
+        pixmap.setDevicePixelRatio(2)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        color = QColor("#142D4E" if light_mode else "#E8EEF7")
+        painter.setPen(QPen(color, 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        if light_mode:
+            moon = QPainterPath()
+            moon.addEllipse(QRectF(3, 3, 18, 18))
+            cutout = QPainterPath()
+            cutout.addEllipse(QRectF(9, 0, 16, 16))
+            painter.fillPath(moon.subtracted(cutout), color)
+        else:
+            painter.drawEllipse(QPointF(12, 12), 4, 4)
+            for x1, y1, x2, y2 in (
+                (12, 2, 12, 5), (12, 19, 12, 22),
+                (2, 12, 5, 12), (19, 12, 22, 12),
+                (5, 5, 7, 7), (17, 17, 19, 19),
+                (5, 19, 7, 17), (17, 7, 19, 5),
+            ):
+                painter.drawLine(QPointF(x1, y1), QPointF(x2, y2))
+        painter.end()
+        self.theme_toggle.setIcon(QIcon(pixmap))
+        self.theme_toggle.setFixedSize(40, 40)
+        action = "Switch to dark mode" if light_mode else "Switch to light mode"
+        self.theme_toggle.setToolTip(action)
+        self.theme_toggle.setAccessibleName(action)
+
+    @staticmethod
+    def _status_color(success: bool) -> str:
+        dark = QApplication.instance().property("darkMode") is not False
+        return ("#86EFAC" if dark else "#167347") if success else ("#FDA4AF" if dark else "#B4233B")
 
     def _build_home_tab(self) -> None:
         page = QWidget()
         page.setObjectName("page")
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(26, 22, 26, 16)
-        layout.setSpacing(14)
+        outer = QVBoxLayout(page)
+        outer.setContentsMargins(0, 0, 0, 0)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        outer.addWidget(scroll)
+        content = QWidget()
+        scroll.setWidget(content)
+        layout = QVBoxLayout(content)
+        layout.setContentsMargins(40, 32, 40, 28)
+        layout.setSpacing(32)
 
         hero = QHBoxLayout()
-        hero.setSpacing(24)
-        intro_panel = QFrame()
-        intro_panel.setObjectName("homeIntroPanel")
-        intro = QVBoxLayout(intro_panel)
-        intro.setContentsMargins(24, 24, 24, 24)
-        intro.setSpacing(16)
-        eyebrow = QLabel("LANDSAT 8/9  ·  THERMAL + VISIBLE FUSION")
-        eyebrow.setObjectName("eyebrow")
-        title = QLabel("Infrared Image Colorization\nand Enhancement")
+        hero.setSpacing(40)
+        intro = QVBoxLayout()
+        intro.setSpacing(18)
+        brand = QHBoxLayout()
+        brand.setSpacing(12)
+        self.home_logo_label = QLabel()
+        self.home_logo_label.setObjectName("projectLogo")
+        self.home_logo_label.setFixedSize(48, 48)
+        self.home_logo_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.home_logo_label.setPixmap(self.project_logo.scaled(
+            44, 44, Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        ))
+        brand.addWidget(self.home_logo_label)
+        brand_name = QLabel("LANDSAT IMAGING LAB")
+        brand_name.setObjectName("brandName")
+        brand.addWidget(brand_name)
+        brand.addStretch(1)
+        intro.addLayout(brand)
+        intro.addSpacing(12)
+        title = QLabel("Infrared image colorization\nand enhancement")
         title.setObjectName("homeTitle")
         title.setWordWrap(True)
-        brand_row = QHBoxLayout()
-        brand_row.setSpacing(14)
-        logo_label = QLabel()
-        logo_label.setObjectName("projectLogo")
-        logo_label.setFixedSize(72, 72)
-        logo_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        logo_label.setPixmap(
-            self.project_logo.scaled(
-                68,
-                68,
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-        )
-        brand_text = QVBoxLayout()
-        brand_text.setSpacing(4)
-        brand_text.addWidget(eyebrow)
-        brand_text.addWidget(title)
-        brand_row.addWidget(logo_label)
-        brand_row.addLayout(brand_text, 1)
+        intro.addWidget(title)
         description = QLabel(
-            "AI-powered thermal satellite image processing for clearer "
-            "object interpretation."
+            "Bring thermal patterns and visible detail together. Enhance "
+            "Landsat imagery with ESRGAN, then create guided RGB visualizations "
+            "with Pix2Pix."
         )
         description.setObjectName("homeSubtitle")
         description.setWordWrap(True)
-
-        technology_row = QHBoxLayout()
-        technology_row.setSpacing(8)
-        for label_text in ("Landsat 8/9", "ESRGAN", "Pix2Pix"):
-            chip = QLabel(label_text)
-            chip.setObjectName("technologyChip")
-            technology_row.addWidget(chip)
-        technology_row.addStretch(1)
-
+        intro.addWidget(description)
         actions = QHBoxLayout()
         actions.setSpacing(10)
-        self.home_start_button = QPushButton("Start Processing")
+        self.home_start_button = QPushButton("Start processing")
         self.home_start_button.setObjectName("primaryButton")
         self.home_start_button.clicked.connect(self._start_from_home)
-        self.home_select_scene_button = QPushButton("Choose Landsat Scene")
+        self.home_select_scene_button = QPushButton("Choose scene")
         self.home_select_scene_button.setObjectName("secondaryButton")
         self.home_select_scene_button.clicked.connect(self._select_scene)
         actions.addWidget(self.home_start_button)
         actions.addWidget(self.home_select_scene_button)
         actions.addStretch(1)
-
-        self.home_scene_status = QLabel("No scene selected")
-        self.home_scene_status.setObjectName("selectedSceneStatus")
-        self.home_scene_status.setWordWrap(True)
-        intro.addLayout(brand_row)
-        intro.addWidget(description)
-        intro.addLayout(technology_row)
-        intro.addSpacing(4)
         intro.addLayout(actions)
+        self.home_scene_status = QLabel("Choose a scene, validate its bands, then run processing.")
+        self.home_scene_status.setObjectName("mutedText")
+        self.home_scene_status.setWordWrap(True)
         intro.addWidget(self.home_scene_status)
         intro.addStretch(1)
-        workflow_caption = QLabel("FROM SATELLITE DATA TO VISUAL INSIGHT")
-        workflow_caption.setObjectName("eyebrow")
-        workflow_caption.setWordWrap(True)
-        intro.addWidget(workflow_caption)
-        workflow = QLabel("01  Prepare bands   /   02  Enhance thermal\n03  Align imagery   /   04  Generate RGB")
-        workflow.setObjectName("homeWorkflow")
-        workflow.setWordWrap(True)
-        intro.addWidget(workflow)
+        hero.addLayout(intro, 5)
 
-        image_information = QHBoxLayout()
-        image_information.setSpacing(12)
-        image_information.addWidget(
-            self._home_info_card(
-                "Thermal Image | ST_B10",
-                "Landsat's thermal infrared band is converted from sensor values "
-                "to surface temperature in Celsius.",
-                (
-                    "Source: Landsat 8/9 ST_B10",
-                    "Enhanced with ESRGAN before fusion",
-                ),
-                information=(
-                    ("Temperature preparation", "Scaled ST_B10 values are converted to Celsius and saved in a georeferenced thermal raster."),
-                    ("Thermal enhancement", "ESRGAN enhances the thermal image in tiles to handle large satellite scenes."),
-                    ("Spatial alignment", "The enhanced image is aligned to the reference grid before RGB-thermal fusion."),
-                ),
-            ),
-            1,
+        visual = QVBoxLayout()
+        visual.setSpacing(10)
+        self.home_hero_image = HeroImage()
+        self.home_hero_image.setObjectName("heroImage")
+        self.home_hero_image.setMinimumSize(300, 360)
+        self.home_hero_image.set_image(
+            Path(__file__).resolve().parent / "assets" / "home_satellite.jpg",
+            "Earth observation image",
         )
-        image_information.addWidget(
-            self._home_info_card(
-                "Colorized RGB",
-                "Pix2Pix fuses visible-band context with aligned enhanced thermal "
-                "data to create an RGB image.",
-                (
-                    "Input: B2 + B3 + B4 + thermal",
-                    "Output: 3-channel RGB PNG and GeoTIFF",
-                ),
-                accent=True,
-                information=(
-                    ("Visible + thermal guidance", "A four-channel Pix2Pix input combines visible bands with the aligned enhanced thermal image."),
-                    ("Detail preservation", "Overlapping tiles soften seams; blending with visible RGB helps retain clouds and fine structures."),
-                    ("Ready to explore", "View the colorized preview or open the GeoTIFF with its spatial reference in GIS software."),
-                ),
-            ),
-            1,
-        )
-        hero.addWidget(intro_panel, 5)
-        hero.addLayout(image_information, 6)
-
-        features_card = self._create_card("Key features")
-        features = QHBoxLayout()
-        features.setSpacing(14)
-        feature_items = (
-            "Scene validation",
-            "ESRGAN enhancement",
-            "Pix2Pix RGB-thermal fusion",
-            "GeoTIFF and PNG export",
-        )
-        for index, feature in enumerate(feature_items, start=1):
-            tile = QFrame()
-            tile.setObjectName("featureTile")
-            tile_layout = QHBoxLayout(tile)
-            tile_layout.setContentsMargins(16, 16, 16, 16)
-            tile_layout.setSpacing(12)
-            icon_label = QLabel(f"{index:02d}")
-            icon_label.setObjectName("homeFeatureNumber")
-            icon_label.setFixedSize(40, 40)
-            icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            label = QLabel(feature)
-            label.setObjectName("featureItem")
-            label.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
-            label.setWordWrap(True)
-            tile_layout.addWidget(icon_label)
-            tile_layout.addWidget(label, 1)
-            features.addWidget(tile, 1)
-        features_card.layout().addLayout(features)
-
-        footer = QLabel(
-            "Infrared Image Colorization and Enhancement  ·  Landsat 8/9"
-        )
-        footer.setObjectName("footerText")
+        visual.addWidget(self.home_hero_image, 1)
+        hero.addLayout(visual, 6)
         layout.addLayout(hero, 3)
-        layout.addWidget(features_card)
-        layout.addWidget(footer, alignment=Qt.AlignmentFlag.AlignCenter)
-        self.home_page = page
-        self.tabs.addTab(page, "⌂  Home")
 
-    @staticmethod
-    def _home_info_card(
-        title: str,
-        summary: str,
-        details: tuple[str, ...],
-        accent: bool = False,
-        information: tuple[tuple[str, str], ...] = (),
-    ) -> QFrame:
-        card = QFrame()
-        card.setObjectName("homeImageCard")
-        card_layout = QVBoxLayout(card)
-        card_layout.setContentsMargins(18, 18, 18, 18)
-        card_layout.setSpacing(14)
-        heading = QLabel(title)
-        heading.setObjectName("homeColorHeading" if accent else "homeThermalHeading")
-        heading.setWordWrap(True)
-        summary_label = QLabel(summary)
-        summary_label.setObjectName("homeInfoSummary")
-        summary_label.setWordWrap(True)
-        card_layout.addWidget(heading)
-        card_layout.addWidget(summary_label)
-        for topic, explanation in information:
-            information_label = QLabel(
-                f"<b>{escape(topic)}</b><br>{escape(explanation)}"
-            )
-            information_label.setObjectName("homeInfoBody")
-            information_label.setWordWrap(True)
-            card_layout.addWidget(information_label)
-        card_layout.addStretch(1)
-        for detail in details:
-            detail_label = QLabel(detail)
-            detail_label.setObjectName("homeInfoDetail")
-            detail_label.setWordWrap(True)
-            card_layout.addWidget(detail_label)
-        return card
+        divider = QFrame()
+        divider.setObjectName("sectionDivider")
+        divider.setFixedHeight(1)
+        layout.addWidget(divider)
+        overview = QHBoxLayout()
+        overview.setSpacing(32)
+        for heading, text in (
+            ("Prepare with confidence", "Validate B2, B3, B4, and ST_B10. Review image dimensions and CRS before processing."),
+            ("Enhance and combine", "ESRGAN enhances thermal detail. Aligned thermal and visible RGB guide Pix2Pix fusion."),
+            ("Explore your results", "Review comparisons and the run summary. Export PNG previews and spatially referenced GeoTIFFs."),
+        ):
+            section = QVBoxLayout()
+            section.setSpacing(10)
+            label = QLabel(heading)
+            label.setObjectName("sectionTitle")
+            label.setWordWrap(True)
+            section.addWidget(label)
+            body = QLabel(text)
+            body.setObjectName("mutedText")
+            body.setWordWrap(True)
+            section.addWidget(body)
+            section.addStretch(1)
+            overview.addLayout(section, 1)
+        layout.addLayout(overview)
+        footer = QLabel("Landsat 8/9 imagery. ESRGAN enhancement. Pix2Pix fusion.")
+        footer.setObjectName("footerText")
+        footer.setWordWrap(True)
+        layout.addWidget(footer)
+        self.home_page = page
+        self.tabs.addTab(page, "Home")
 
     def _start_from_home(self) -> None:
         self.tabs.setCurrentWidget(self.scene_page)
@@ -397,7 +415,7 @@ class ProjectWindow(QMainWindow):
         layout = QVBoxLayout(content)
         layout.setSpacing(18)
 
-        title = QLabel(PROJECT_TITLE)
+        title = QLabel("Select a Landsat scene")
         title.setObjectName("pageTitle")
         title.setWordWrap(True)
         eyebrow = QLabel("LANDSAT 8/9 · THERMAL + VISIBLE FUSION")
@@ -412,7 +430,7 @@ class ProjectWindow(QMainWindow):
         self.scene_path_label = QLabel("No scene selected")
         self.scene_path_label.setObjectName("selectedSceneName")
         self.scene_path_label.setWordWrap(True)
-        self.scene_path_label.setMinimumHeight(48)
+        self.scene_path_label.setMinimumHeight(36)
         self.scene_path_label.setAlignment(Qt.AlignmentFlag.AlignVCenter)
         self.select_scene_button = QPushButton("Select Landsat scene")
         self.select_scene_button.setObjectName("secondaryButton")
@@ -444,7 +462,7 @@ class ProjectWindow(QMainWindow):
         self.open_output_button.clicked.connect(self._open_output_folder)
         self.open_output_button.setEnabled(False)
 
-        scene_card = self._create_card("01  Select a scene")
+        scene_card = self._create_card("Scene input")
         scene_card_layout = scene_card.layout()
         scene_card_layout.addWidget(QLabel(
             "Choose the folder containing the Landsat SR_B2, SR_B3, SR_B4, and ST_B10 bands."
@@ -489,14 +507,13 @@ class ProjectWindow(QMainWindow):
         band_card.layout().addWidget(metadata_note)
 
         layout.addWidget(title)
-        layout.addWidget(eyebrow)
         layout.addWidget(description)
         layout.addWidget(scene_card)
         layout.addWidget(band_card)
         layout.addWidget(self.open_output_button, alignment=Qt.AlignmentFlag.AlignLeft)
         layout.addStretch(1)
         self.scene_page = page
-        self.tabs.addTab(page, "▣  Scene")
+        self.tabs.addTab(page, "Scene")
 
     def _build_processing_tab(self) -> None:
         page = QWidget()
@@ -558,12 +575,13 @@ class ProjectWindow(QMainWindow):
         status_card.layout().addWidget(self.processing_output_label)
 
         activity_card = self._create_card("Recent activity")
+        activity_card.layout().setAlignment(Qt.AlignmentFlag.AlignTop)
         activity_card.layout().addWidget(self.activity_list)
 
         layout.addWidget(status_card)
         layout.addWidget(activity_card, 1)
         self.processing_page = page
-        self.tabs.addTab(page, "▶  Processing")
+        self.tabs.addTab(page, "Processing")
 
     def _build_live_output_tab(self) -> None:
         page = QWidget()
@@ -592,7 +610,7 @@ class ProjectWindow(QMainWindow):
         layout.addWidget(heading)
         layout.addWidget(description)
         layout.addWidget(log_card, 1)
-        self.tabs.addTab(page, "≡  Live Output")
+        self.tabs.addTab(page, "Live Output")
 
     def _build_results_tab(self) -> None:
         page = QWidget()
@@ -671,7 +689,7 @@ class ProjectWindow(QMainWindow):
         scroll_area.setWidget(content)
         page_layout.addWidget(scroll_area)
         self.results_page = page
-        self.tabs.addTab(page, "▥  Results")
+        self.tabs.addTab(page, "Results")
         self._clear_image(self.thermal_image_label, "Thermal image")
         self._clear_image(
             self.esrgan_comparison_label,
@@ -705,19 +723,16 @@ class ProjectWindow(QMainWindow):
         for index, (name, initial) in enumerate((
             ("Scene", "No run yet"),
             ("Duration", "Awaiting run"),
-            ("Models Used", "ESRGAN + Pix2Pix\nConfigured pipeline"),
             ("Output Generated", "Awaiting run"),
-            ("Resolution", "Awaiting output"),
-            ("Status", "Ready to process"),
         )):
             tile = self._create_card(name)
             value = QLabel(initial)
             value.setObjectName("summaryMetric")
             value.setWordWrap(True)
-            value.setMinimumHeight(60)
+            value.setMinimumHeight(40)
             tile.layout().addWidget(value)
             self.summary_metrics[name] = value
-            metrics.addWidget(tile, index // 3, index % 3)
+            metrics.addWidget(tile, 0, index)
         for column in range(3):
             metrics.setColumnStretch(column, 1)
         layout.addLayout(metrics)
@@ -770,12 +785,7 @@ class ProjectWindow(QMainWindow):
         self.summary_metrics["Duration"].setText(
             f"{minutes} min {seconds} sec" if minutes else f"{seconds} seconds"
         )
-        self.summary_metrics["Status"].setText("Completed" if completed else status)
-        self.summary_metrics["Models Used"].setText(
-            "ESRGAN + Pix2Pix" if completed else "ESRGAN + Pix2Pix\nConfigured pipeline"
-        )
         self.summary_metrics["Output Generated"].setText("Awaiting completion" if status == "Processing in progress" else "Run incomplete")
-        self.summary_metrics["Resolution"].setText("Awaiting output" if status == "Processing in progress" else "Unavailable")
         self.summary_folder_label.setText("Available after successful processing.")
         rows = [
             ("Scene", self.scene_directory.name if self.scene_directory else "None"),
@@ -790,9 +800,6 @@ class ProjectWindow(QMainWindow):
                 if output.is_file() and output.stat().st_size > 0:
                     formats.append(name)
             self.summary_metrics["Output Generated"].setText(" + ".join(formats) or "No RGB outputs found")
-            size = QImageReader(str(folder / "Pix2Pix_Colorized_RGB.png")).size()
-            if size.isValid():
-                self.summary_metrics["Resolution"].setText(f"{size.width()} \u00d7 {size.height()} px")
             for label, filename in (
                 ("Enhanced thermal", "Enhanced_Thermal/Enhanced_Thermal_Image.tif"),
                 ("RGB image", "Pix2Pix_Colorized_RGB.png"),
@@ -802,7 +809,6 @@ class ProjectWindow(QMainWindow):
                 path = folder / filename
                 saved = path.is_file() and path.stat().st_size > 0
                 rows.append((label, "Saved" if saved else "Missing or empty"))
-            rows.append(("Output folder", str(folder)))
         elif status != "Processing in progress":
             rows.append(("Outputs", "Run incomplete; partial files may remain. See Live Output for details."))
         self.summary_details.setText(
@@ -832,7 +838,7 @@ class ProjectWindow(QMainWindow):
         title.setObjectName("pageTitle")
         layout.addWidget(title)
         intro = QFrame()
-        intro.setObjectName("homeIntroPanel")
+        intro.setObjectName("aboutIntro")
         intro_layout = QVBoxLayout(intro)
         intro_layout.setContentsMargins(22, 20, 22, 20)
         heading = QLabel("Turning thermal information into visual insight")
@@ -885,6 +891,7 @@ class ProjectWindow(QMainWindow):
         grid.setSpacing(16)
         for index, (name, description) in enumerate(sections):
             card = self._create_card(name)
+            card.setObjectName("aboutSection")
             body = QLabel(description)
             body.setWordWrap(True)
             body.setTextFormat(Qt.TextFormat.PlainText)
@@ -910,22 +917,28 @@ class ProjectWindow(QMainWindow):
         panel.setObjectName("imageCard")
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(12, 12, 12, 12)
+        layout.setSpacing(12)
+        layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
         title_label = QLabel(title)
         title_label.setObjectName("sectionTitle")
+        title_label.setWordWrap(True)
+        title_label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         image_label = ImagePreview()
         image_label.setObjectName("resultImage")
-        image_label.setMinimumSize(300, 150)
-        image_label.setMaximumHeight(150)
+        image_label.setMinimumSize(240, 200)
+        image_label.setMaximumHeight(260)
+        image_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
         open_button = QPushButton(button_text)
         open_button.setObjectName("secondaryButton")
         open_button.setEnabled(False)
+        open_button.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         open_button.clicked.connect(
             lambda checked=False, relative_path=output_path: self._open_output_file(
                 relative_path
             )
         )
         layout.addWidget(title_label)
-        layout.addWidget(image_label)
+        layout.addWidget(image_label, 1)
         layout.addWidget(open_button)
         parent_layout.addWidget(panel, 1)
         return image_label, open_button
@@ -935,7 +948,7 @@ class ProjectWindow(QMainWindow):
         card = QFrame()
         card.setObjectName("card")
         layout = QVBoxLayout(card)
-        layout.setContentsMargins(20, 18, 20, 18)
+        layout.setContentsMargins(22, 20, 22, 20)
         layout.setSpacing(12)
         heading = QLabel(title)
         heading.setObjectName("cardTitle")
@@ -998,7 +1011,7 @@ class ProjectWindow(QMainWindow):
             dimensions.setText("--")
             crs_label.setText("--")
             crs_label.setToolTip("")
-            check.setStyleSheet("color: #C96F4F; font-weight: 600;")
+            check.setStyleSheet(f"color: {self._status_color(False)}; font-weight: 600;")
             matches = [path for path in files if path.name.upper().endswith(f"{band}.TIF")
                        and (band == "ST_B10" or path.parent == self.scene_directory)]
             if len(matches) != 1:
@@ -1018,7 +1031,7 @@ class ProjectWindow(QMainWindow):
                         errors.append(f"{band}: CRS missing")
                     else:
                         check.setText("Ready")
-                        check.setStyleSheet("color: #496044; font-weight: 600;")
+                        check.setStyleSheet(f"color: {self._status_color(True)}; font-weight: 600;")
                     if band != "ST_B10":
                         rgb_metadata.append((source.width, source.height, source.crs, source.transform))
                 check.setToolTip(str(path))
@@ -1034,7 +1047,7 @@ class ProjectWindow(QMainWindow):
             "Scene ready: all four bands are readable, with CRS metadata and matching visible-band grids."
             if valid else "Scene needs attention: " + "; ".join(errors)
         )
-        self.validation_label.setStyleSheet("color: #496044;" if valid else "color: #C96F4F;")
+        self.validation_label.setStyleSheet(f"color: {self._status_color(valid)};")
         self.run_button.setEnabled(valid and self.pipeline_thread is None)
         return valid
 
@@ -1094,12 +1107,13 @@ class ProjectWindow(QMainWindow):
         self.stage_progress_bar.setFormat("Waiting for processing")
 
     def _render_stage_rows(self) -> None:
+        dark = QApplication.instance().property("darkMode") is not False
         styles = {
-            "pending": ("#96978D", "○"),
-            "started": ("#6B7F5B", "●"),
-            "completed": ("#2E3A2F", "✓"),
-            "failed": ("#C96F4F", "✕"),
-            "cancelled": ("#C96F4F", "■"),
+            "pending": ("#A7B8CE" if dark else "#52677F", "○"),
+            "started": ("#2DD4BF" if dark else "#087F75", "●"),
+            "completed": (self._status_color(True), "✓"),
+            "failed": (self._status_color(False), "✕"),
+            "cancelled": (self._status_color(False), "■"),
         }
         rows = []
         for stage_name, _ in STAGES:
@@ -1353,307 +1367,309 @@ class ProjectWindow(QMainWindow):
         event.accept()
 
 
-def apply_theme(application: QApplication) -> None:
-    """Apply the app's light theme independently of window creation."""
+def apply_theme(application: QApplication, dark: bool = True) -> None:
+    """Apply coordinated navy/teal themes without rebuilding any widgets."""
+    application.setProperty("darkMode", dark)
+    light_colors = {
+        "#101722": "#F4F8FA", "#1B2636": "#FFFFFF",
+        "#223246": "#EAF2F7", "#E8EEF7": "#142D4E",
+        "#35465C": "#CADAE5", "#19363D": "#DCF3F0",
+        "#182837": "#EDF7FA", "#2B5157": "#B8DFDC",
+        "#B2C4D8": "#415D78", "#99F6E4": "#096B63",
+        "#21494C": "#C9EDE7", "#203D49": "#DDF0F6",
+        "#B2C0D3": "#52677F", "#21434A": "#DCF3F0",
+        "#386068": "#B8DFDC", "#CDDAEB": "#284C70",
+        "#202F41": "#EFF5F8", "#A7B8CE": "#52677F",
+        "#8EA0B8": "#64748B", "#243143": "#E9EFF4",
+        "#344256": "#CADAE5", "#52647B": "#94AABB",
+        "#175E59": "#A6E4D9",
+    }
+
+    def theme_color(color: str) -> str:
+        return color if dark else light_colors.get(color, color)
+
     application.setStyle("Fusion")
     palette = QPalette()
-    palette.setColor(QPalette.ColorRole.Window, QColor("#F8F6EE"))
-    palette.setColor(QPalette.ColorRole.WindowText, QColor("#2E3A2F"))
-    palette.setColor(QPalette.ColorRole.Base, QColor("#FFFEFA"))
-    palette.setColor(QPalette.ColorRole.AlternateBase, QColor("#F2EEE3"))
-    palette.setColor(QPalette.ColorRole.Text, QColor("#2E3A2F"))
-    palette.setColor(QPalette.ColorRole.Button, QColor("#F8F6EE"))
-    palette.setColor(QPalette.ColorRole.ButtonText, QColor("#2E3A2F"))
-    palette.setColor(QPalette.ColorRole.Highlight, QColor("#6B7F5B"))
-    palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#FFFFFF"))
+    palette.setColor(QPalette.ColorRole.Window, QColor(theme_color("#101722")))
+    palette.setColor(QPalette.ColorRole.WindowText, QColor(theme_color("#E8EEF7")))
+    palette.setColor(QPalette.ColorRole.Base, QColor(theme_color("#1B2636")))
+    palette.setColor(QPalette.ColorRole.AlternateBase, QColor(theme_color("#223246")))
+    palette.setColor(QPalette.ColorRole.Text, QColor(theme_color("#E8EEF7")))
+    palette.setColor(QPalette.ColorRole.Button, QColor(theme_color("#101722")))
+    palette.setColor(QPalette.ColorRole.ButtonText, QColor(theme_color("#E8EEF7")))
+    palette.setColor(QPalette.ColorRole.Highlight, QColor(theme_color("#2DD4BF")))
+    palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#101722"))
     application.setPalette(palette)
-    application.setStyleSheet(
-        """
+    stylesheet = """
         QWidget {
-            color: #2E3A2F;
+            color: #E8EEF7;
             font-family: "Segoe UI";
             font-size: 10pt;
         }
-        QMainWindow { background: #F8F6EE; }
-        QWidget#page { background: #F8F6EE; }
+        QMainWindow { background: #101722; }
+        QWidget#page { background: #101722; }
         QTabWidget::pane {
-            background: #F8F6EE;
+            background: #101722;
             border: none;
         }
-        QScrollArea { background: #F8F6EE; border: none; }
-        QTabBar {
-            background: #FFFEFA;
-            border-bottom: 1px solid #D9C9B2;
+        QScrollArea { background: #101722; border: none; }
+        QTabBar, QFrame#headerControls {
+            background: #1B2636;
+            border-bottom: 1px solid #35465C;
         }
         QTabBar::tab {
-            color: #2E3A2F;
-            background: #FFFEFA;
+            color: #E8EEF7;
+            background: #1B2636;
             border: none;
             border-radius: 8px;
-            padding: 12px 12px;
+            padding: 9px 14px;
             margin: 7px 4px 6px 4px;
         }
-        QTabBar::tab:hover { color: #2E3A2F; background: #F2EEE3; }
+        QTabBar::tab:hover { color: #E8EEF7; background: #223246; }
         QTabBar::tab:selected {
-            color: #FFFFFF;
-            background: #2E3A2F;
-            font-weight: 700;
+            color: #101722;
+            background: #2DD4BF;
+            font-weight: 600;
         }
         QLabel { background: transparent; }
+        QFrame#aboutIntro, QFrame#aboutSection {
+            background: transparent;
+            border: none;
+        }
+        QFrame#aboutSection QLabel#cardTitle { background: transparent; }
+        QFrame#sectionDivider { background: #35465C; border: none; }
+        QLabel#heroImage { background: #090D13; border: none; padding: 0; }
+
         QLabel#pageTitle {
-            font-size: 22pt;
-            font-weight: 700;
-            color: #2E3A2F;
+            font-size: 24pt;
+            font-weight: 600;
+            color: #E8EEF7;
         }
         QLabel#summaryMetric {
-            color: #36513C;
-            font-size: 17pt;
-            font-weight: 650;
+            color: #E8EEF7;
+            font-size: 12pt;
+            font-weight: 600;
             padding: 8px 0;
         }
         QLabel#homeTitle {
-            font-size: 23pt;
-            font-weight: 750;
-            color: #2E3A2F;
+            font-size: 24pt;
+            font-weight: 600;
+            color: #E8EEF7;
         }
         QLabel#projectLogo { background: transparent; }
         QFrame#homeIntroPanel {
             background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
-                stop:0 #E8EEDF, stop:1 #F2F1E7);
-            border: 1px solid #D5DFCA;
-            border-radius: 18px;
+                stop:0 #19363D, stop:1 #182837);
+            border: 1px solid #2B5157;
+            border-radius: 8px;
         }
-        QLabel#homeWorkflow {
-            color: #52634B;
-            font-size: 10pt;
-            padding: 10px 0;
+        QLabel#homeSubtitle {
+            color: #B2C0D3;
+            font-size: 12pt;
         }
-        QLabel#homeFeatureNumber {
-            color: #496044;
-            background: #E4EBD9;
-            border-radius: 12px;
+        QLabel#brandName {
+            color: #2DD4BF;
+            font-family: "Candara";
             font-size: 12pt;
             font-weight: 700;
-        }
-        QLabel#homeThermalHeading, QLabel#homeColorHeading {
-            border-radius: 9px;
-            padding: 10px 12px;
-            font-size: 11pt;
-            font-weight: 700;
-        }
-        QLabel#homeThermalHeading { color: #36513C; background: #E8EEDF; }
-        QLabel#homeColorHeading { color: #9A4F35; background: #F6E6DC; }
-        QLabel#homeSubtitle {
-            color: #667064;
-            font-size: 13pt;
         }
         QLabel#eyebrow {
-            color: #6B7F5B;
-            font-size: 9pt;
-            font-weight: 700;
-            letter-spacing: 1px;
+            color: #2DD4BF;
+            font-size: 10pt;
+            font-weight: 600;
+            letter-spacing: 0px;
         }
-        QLabel#mutedText { color: #687064; }
+        QLabel#mutedText { color: #B2C0D3; }
         QLabel#cardTitle {
-            color: #2E3A2F;
-            background: #FFFEFA;
+            color: #E8EEF7;
+            background: #1B2636;
             font-size: 12pt;
-            font-weight: 700;
+            font-weight: 600;
         }
         QLabel#sectionTitle {
-            color: #2E3A2F;
-            font-size: 11pt;
-            font-weight: 650;
+            color: #E8EEF7;
+            font-size: 10pt;
+            font-weight: 600;
         }
         QLabel#statusLabel {
-            color: #6B7F5B;
+            color: #2DD4BF;
             padding: 4px 2px;
         }
         QLabel#pathLabel {
-            color: #2E3A2F;
-            background: #F8F6EE;
-            border: 1px solid #D9C9B2;
+            color: #E8EEF7;
+            background: #101722;
+            border: 1px solid #35465C;
             border-radius: 6px;
             padding: 8px 12px;
         }
         QLabel#selectedSceneStatus, QLabel#selectedSceneName {
-            color: #2E3A2F;
-            background: #E8ECDD;
-            border: 1px solid #6B7F5B;
+            color: #E8EEF7;
+            background: #21434A;
+            border: 1px solid #2DD4BF;
             border-radius: 8px;
             padding: 9px 12px;
             font-size: 12pt;
-            font-weight: 700;
+            font-weight: 600;
         }
         QLabel#workflowText {
-            color: #2E3A2F;
-            background: #F2EEE3;
-            border: 1px solid #D9C9B2;
+            color: #E8EEF7;
+            background: #223246;
+            border: 1px solid #35465C;
             border-radius: 6px;
             padding: 14px;
             font-weight: 600;
         }
         QFrame#card, QFrame#imageCard {
-            background: #FFFEFA;
-            border: 1px solid #D9C9B2;
+            background: #1B2636;
+            border: 1px solid #35465C;
             border-radius: 10px;
-        }
-        QFrame#homeImageCard {
-            background: #FFFEFA;
-            border: 1px solid #D9C9B2;
-            border-radius: 16px;
-        }
-        QFrame#featureTile {
-            background: #F2EEE3;
-            border: 1px solid #E8DFD0;
-            border-radius: 8px;
         }
         QFrame#card QLabel#cardTitle { border: none; }
-        QLabel#technologyChip {
-            color: #2E3A2F;
-            background: #E8ECDD;
-            border: 1px solid #D4DDC9;
-            border-radius: 13px;
-            padding: 6px 12px;
-            font-weight: 650;
-        }
-        QLabel#accentTag {
-            color: #FFFFFF;
-            background: #C96F4F;
-            border-radius: 10px;
-            padding: 5px 10px;
-            font-weight: 700;
-        }
-        QLabel#homeInfoSummary {
-            color: #687064;
-            font-size: 11pt;
-        }
-        QLabel#homeInfoBody {
-            color: #43533E;
-            font-size: 10pt;
-            background: #F7F5EE;
-            border-radius: 7px;
-            padding: 8px 10px;
-        }
-        QLabel#homeInfoDetail {
-            color: #43533E;
-            background: #F2EEE3;
-            border: 1px solid #E8DFD0;
-            border-radius: 7px;
-            padding: 8px 10px;
-            font-weight: 650;
-        }
         QLabel#workflowStep {
-            color: #2E3A2F;
-            background: #F2EEE3;
-            border: 1px solid #E8DFD0;
+            color: #E8EEF7;
+            background: #223246;
+            border: 1px solid #35465C;
             border-radius: 8px;
             padding: 8px;
-            font-weight: 650;
-        }
-        QLabel#workflowArrow { color: #6B7F5B; font-size: 16pt; font-weight: 700; }
-        QLabel#featureItem {
-            color: #43533E;
-            font-size: 11pt;
             font-weight: 600;
         }
-        QLabel#featureIcon { background: transparent; }
-        QLabel#footerText { color: #7A7A6F; font-size: 9pt; }
+        QLabel#workflowArrow { color: #2DD4BF; font-size: 12pt; font-weight: 600; }
+        QLabel#footerText { color: #A7B8CE; font-size: 10pt; }
         QLabel#resultImage, QLabel#previewImage {
-            color: #6B7F5B;
-            background: #FFFEFA;
-            border: 1px solid #D9C9B2;
+            color: #B2C0D3;
+            background: #090D13;
+            border: 1px solid #35465C;
             border-radius: 6px;
             padding: 6px;
         }
         QPushButton {
-            color: #2E3A2F;
-            min-height: 40px;
-            padding: 5px 16px;
+            color: #E8EEF7;
+            min-height: 28px;
+            padding: 4px 14px;
             border-radius: 8px;
-            background: #FFFEFA;
-            border: 1px solid #D9C9B2;
+            background: #1B2636;
+            border: 1px solid #35465C;
         }
         QPushButton:hover {
-            color: #2E3A2F;
-            background: #F2EEE3;
-            border-color: #6B7F5B;
+            color: #E8EEF7;
+            background: #223246;
+            border-color: #2DD4BF;
         }
-        QPushButton:pressed { background: #E8ECDD; }
+        QPushButton:pressed { background: #21434A; }
         QPushButton:disabled {
-            color: #96978D;
-            background: #EEECE4;
-            border-color: #E4DFD4;
+            color: #8EA0B8;
+            background: #243143;
+            border-color: #344256;
         }
         QPushButton#primaryButton {
-            color: #FFFFFF;
-            background: #2E3A2F;
+            color: #101722;
+            background: #2DD4BF;
             border: none;
-            font-weight: 700;
+            font-weight: 600;
         }
-        QPushButton#primaryButton:hover { background: #43533E; }
-        QPushButton#primaryButton:pressed { background: #202A21; }
+        QPushButton#primaryButton:hover { background: #5EEAD4; }
+        QPushButton#primaryButton:pressed { background: #14B8A6; }
         QPushButton#dangerButton {
             color: #FFFFFF;
-            background: #C96F4F;
+            background: #A82C42;
             border: none;
-            font-weight: 700;
+            font-weight: 600;
         }
-        QPushButton#dangerButton:hover { background: #B95F42; }
-        QPushButton#dangerButton:pressed { background: #A94F35; }
+        QPushButton#dangerButton:hover { background: #BE354B; }
+        QPushButton#dangerButton:pressed { background: #A32D41; }
         QPushButton#linkButton {
-            color: #6B7F5B;
+            color: #2DD4BF;
             background: transparent;
             border: none;
             font-weight: 600;
         }
         QPushButton#linkButton:hover {
-            color: #2E3A2F;
-            background: #E8ECDD;
+            color: #E8EEF7;
+            background: #21434A;
         }
         QPushButton#accentButton {
-            color: #FFFFFF;
-            background: #C96F4F;
+            color: #101722;
+            background: #2DD4BF;
             border: none;
-            font-weight: 700;
+            font-weight: 600;
+        }
+        QPushButton#primaryButton:disabled, QPushButton#dangerButton:disabled,
+        QPushButton#accentButton:disabled, QPushButton#linkButton:disabled {
+            color: #8EA0B8;
+            background: #243143;
+            border: 1px solid #344256;
+        }
+        QPushButton#themeToggle {
+            color: #E8EEF7;
+            background: transparent;
+            border: 1px solid transparent;
+            min-height: 0;
+            min-width: 0;
+            padding: 0;
+            margin: 0;
+        }
+        QPushButton#themeToggle:hover {
+            color: #99F6E4;
+            background: #223246;
+        }
+        QPushButton#themeToggle:pressed { background: #21434A; }
+        QPushButton#themeToggle:focus-visible { border: 1px solid #2DD4BF; }
+        QPushButton:focus { border: 2px solid #5EEAD4; }
+        QToolTip {
+            color: #E8EEF7;
+            background: #223246;
+            border: 1px solid #52647B;
+            padding: 6px;
         }
         QProgressBar {
-            color: #2E3A2F;
+            color: #E8EEF7;
             min-height: 20px;
             text-align: center;
-            border: 1px solid #D9C9B2;
+            border: 1px solid #35465C;
             border-radius: 6px;
-            background: #F8F6EE;
+            background: #101722;
         }
         QProgressBar::chunk {
-            background: #6B7F5B;
+            background: #175E59;
             border-radius: 5px;
         }
         QTextEdit {
-            color: #2E3A2F;
-            background: #FFFEFA;
-            border: 1px solid #D9C9B2;
+            color: #E8EEF7;
+            background: #1B2636;
+            border: 1px solid #35465C;
             border-radius: 6px;
             padding: 8px;
-            selection-background-color: #D9C9B2;
+            selection-background-color: #2DD4BF;
+            selection-color: #101722;
         }
         QListWidget {
-            color: #43533E;
-            background: #FFFEFA;
-            border: 1px solid #D9C9B2;
+            color: #CDDAEB;
+            background: #1B2636;
+            border: 1px solid #35465C;
             border-radius: 6px;
             padding: 6px;
         }
         QListWidget::item { padding: 5px 4px; }
         """
-    )
+    if not dark:
+        stylesheet = re.sub(r"#[0-9A-Fa-f]{6}", lambda match: theme_color(match.group()), stylesheet)
+        # Teal actions and text selections keep navy text in either mode.
+        stylesheet = stylesheet.replace("color: #F4F8FA;", "color: #101722;")
+        # Smaller teal labels need a deeper shade on pale backgrounds.
+        stylesheet += """
+            QLabel#brandName, QLabel#eyebrow, QLabel#statusLabel, QLabel#workflowArrow,
+            QPushButton#linkButton { color: #087F75; }
+            QPushButton#linkButton:disabled { color: #64748B; }
+            QLabel#resultImage, QLabel#previewImage { color: #B2C0D3; }
+        """
+    application.setStyleSheet(stylesheet)
 
 
 def main() -> int:
     application = QApplication(sys.argv)
     apply_theme(application)
     window = ProjectWindow()
-    window.show()
+    window.showMaximized()
     return application.exec()
 
 

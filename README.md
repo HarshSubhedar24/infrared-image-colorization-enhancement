@@ -122,19 +122,37 @@ Launch the application from the project directory:
 C:\Python314\python.exe .\project_gui.py
 ```
 
-The GUI has seven navigation screens, styled with a forest-green, sage, warm
-beige, terracotta, and soft-ivory palette:
+The application opens maximized with the title **Landsat Imaging Lab**.
+The GUI has seven navigation screens, styled with the Midnight Observatory palette:
+dark navy backgrounds (`#101722`), slate cards (`#1B2636`), light text
+(`#E8EEF7`), and teal accents (`#2DD4BF`). Success and error indicators remain
+green and rose; satellite previews use neutral near-black backgrounds:
 
-1. **Home** — project overview, feature summary, scene shortcut, and
-   information about the Landsat thermal input and RGB–thermal fusion output.
+The layout uses three text sizes (10, 12, and 24 pt), regular and semibold
+weights, compact buttons, text-only navigation, and consistent spacing. The
+**LANDSAT IMAGING LAB** brand label uses Candara Bold.
+Decorative chips and nested Home cards have been removed. About uses open
+sections, and Results gives image previews more room. The Home hero image
+`assets/home_satellite.jpg` is the supplied orbital photograph, stored inside
+the project so it does not depend on the original desktop file. It is a
+decorative image rather than a dataset scene or model output.
+
+The top-right **sun/moon** icon button switches between coordinated
+navy/teal themes. Light mode uses pale backgrounds and white cards; dark mode
+uses the Midnight Observatory surfaces. Switching preserves the current tab,
+scene, validation results, logs, images, and processing state. Image viewers
+remain neutral dark in either mode. The application starts in dark mode.
+
+1. **Home** — project introduction, scene actions, a large orbital photograph,
+   and three concise workflow explanations.
 2. **Scene** — select a scene folder, validate the required bands, start
    processing, and open the output folder.
 3. **Processing** — view overall and tile-level progress, current-stage
    details, stage status, scene/output paths, and recent activity.
 4. **Live Output** — view the full technical output from pipeline scripts
    when troubleshooting is needed.
-5. **Summary** ? review run duration, models, output formats, resolution,
-   status, and saved-file checks; open the output folder or Results.
+5. **Summary** — review scene, run duration, output formats,
+   and saved-file checks; open the output folder or Results.
 6. **Results** — view the thermal image, ESRGAN before/after comparison,
    Pix2Pix Colorized RGB, and saved `Pix2Pix_Preview.png`; open the generated
    PNG, GeoTIFF, or output folder.
@@ -142,8 +160,8 @@ beige, terracotta, and soft-ivory palette:
    outputs.
 
 The **Summary** tab sits between Live Output and Results and opens after successful
-processing. Its dashboard shows scene, duration, configured models, generated
-RGB formats, actual RGB PNG dimensions, run status, and output folder. It also shows saved-file
+processing. Its dashboard shows scene, duration, and generated RGB formats in one row,
+with run status and output folder details below. It also shows saved-file
 checks for enhanced thermal, RGB PNG, RGB GeoTIFF, and the comparison preview.
 Buttons open the output folder or Results. Failed and stopped runs are marked
 incomplete, and each new run resets the summary.
@@ -164,9 +182,12 @@ tile-level progress when ESRGAN or Pix2Pix reports tile counts; other stages
 show that they are running without inventing a percentage. Its recent
 activity feed summarizes stage starts, completions, and comparison saving.
 
-The Home header and application window use `assets/infrared_project_logo.png`.
-The desktop shortcut uses a multi-resolution `.ico` generated from that same
-logo.
+The Home header and application window switch between
+`assets/infrared_logo_dark.png` and `assets/infrared_logo_light.png` with the
+selected theme. These are the supplied images, including their embedded
+checkerboard backgrounds. The desktop shortcut uses the permanent
+`assets/infrared_shortcut.ico` file inside the project, so deleting loose logo
+images or icon files from the Desktop does not remove the shortcut's icon.
 
 Each of the three result-image cards has its own button to open that image in
 the system's default viewer. Additional buttons open the Pix2Pix GeoTIFF and
