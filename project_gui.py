@@ -56,8 +56,8 @@ from run_pipeline import (
 
 PROJECT_TITLE = "Landsat Imaging Lab"
 PROJECT_LOGO_PATHS = {
-    "dark": Path(__file__).resolve().parent / "assets" / "infrared_logo_dark.png",
-    "light": Path(__file__).resolve().parent / "assets" / "infrared_logo_light.png",
+    "dark": Path(__file__).resolve().parent / "assets" / "infrared_logo_dark_v2.png",
+    "light": Path(__file__).resolve().parent / "assets" / "infrared_logo_light_v2.png",
 }
 STAGE_DESCRIPTIONS = {
     "RGB preparation": "Combining Landsat B2, B3, and B4 into the visible RGB image.",

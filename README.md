@@ -183,9 +183,10 @@ show that they are running without inventing a percentage. Its recent
 activity feed summarizes stage starts, completions, and comparison saving.
 
 The Home header and application window switch between
-`assets/infrared_logo_dark.png` and `assets/infrared_logo_light.png` with the
-selected theme. These are the supplied images, including their embedded
-checkerboard backgrounds. The desktop shortcut uses the permanent
+`assets/infrared_logo_dark_v2.png` and `assets/infrared_logo_light_v2.png` with
+the selected theme. The generated satellite-and-imagery logos have transparent
+backgrounds and contrasting light/navy details for each theme. The original
+logo assets remain available. The desktop shortcut uses the permanent
 `assets/infrared_shortcut.ico` file inside the project, so deleting loose logo
 images or icon files from the Desktop does not remove the shortcut's icon.
 
@@ -507,8 +508,13 @@ Output\Enhanced_Thermal\Enhanced_Thermal_Pix2Pix.tif
 The checkpoint is searched in:
 
 1. `PIX2PIX_CHECKPOINT_PATH`, when configured.
-2. `D:\datasets\Pix2Pix_Combined_Dataset\checkpoints\pix2pix_best.pt`.
-3. The project-local combined dataset checkpoint.
+2. `PIX2PIX_DATASET_ROOT\checkpoints\pix2pix_best.pt`, when configured.
+3. `Pix2Pix_Combined_Dataset\checkpoints\pix2pix_best.pt` beside the selected scene folders.
+4. `D:\datasets\Pix2Pix_Combined_Dataset\checkpoints\pix2pix_best.pt`.
+5. The project-local combined dataset checkpoint.
+
+An explicit `PIX2PIX_CHECKPOINT_PATH` takes precedence and must exist; an invalid
+override reports an error rather than selecting a different model.
 
 For example:
 

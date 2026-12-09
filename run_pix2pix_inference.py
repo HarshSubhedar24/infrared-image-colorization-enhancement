@@ -25,13 +25,23 @@ PREVIEW_WIDTH = 1400
 PREVIEW_HEIGHT = 800
 
 
-def find_pix2pix_checkpoint() -> Path:
-    """Find the shared best checkpoint using configurable locations."""
+def find_pix2pix_checkpoint(scene_directory: Path | None = None) -> Path:
+    """Find a checkpoint on the selected scene's drive or configured paths."""
     configured_path = os.environ.get("PIX2PIX_CHECKPOINT_PATH")
+    dataset_root = os.environ.get("PIX2PIX_DATASET_ROOT")
+    if scene_directory is None:
+        scene_value = os.environ.get("INFRARED_SCENE_DIRECTORY")
+        scene_directory = Path(scene_value).expanduser() if scene_value else None
+    scene_candidates = (
+        [scene_directory.parent / "Pix2Pix_Combined_Dataset" / "checkpoints" / "pix2pix_best.pt"]
+        if scene_directory is not None else []
+    )
     candidates = (
         [Path(configured_path).expanduser()]
         if configured_path
         else [
+            *([Path(dataset_root).expanduser() / "checkpoints" / "pix2pix_best.pt"] if dataset_root else []),
+            *scene_candidates,
             DEFAULT_DATASET_ROOT / "checkpoints" / "pix2pix_best.pt",
             PROJECT_DATASET_ROOT / "checkpoints" / "pix2pix_best.pt",
         ]
@@ -411,7 +421,7 @@ def main() -> None:
     output_png = output_directory / "Pix2Pix_Colorized_RGB.png"
     output_tif = output_directory / "Pix2Pix_Colorized_RGB.tif"
     saved_preview_path = output_directory / "Pix2Pix_Preview.png"
-    checkpoint_path = find_pix2pix_checkpoint()
+    checkpoint_path = find_pix2pix_checkpoint(scene_directory)
     print(f"Using shared Pix2Pix checkpoint: {checkpoint_path}")
     run_pix2pix_inference(
         thermal_path=thermal_path,
