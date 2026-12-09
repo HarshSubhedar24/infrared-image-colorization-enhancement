@@ -363,6 +363,7 @@ class ProjectWindow(QMainWindow):
             Path(__file__).resolve().parent / "assets" / "home_satellite.jpg",
             "Earth observation image",
         )
+        self.home_hero_image.setToolTip("")
         visual.addWidget(self.home_hero_image, 1)
         hero.addLayout(visual, 6)
         layout.addLayout(hero, 3)
