@@ -190,9 +190,12 @@ logo assets remain available. The desktop shortcut uses the permanent
 `assets/infrared_shortcut.ico` file inside the project, so deleting loose logo
 images or icon files from the Desktop does not remove the shortcut's icon.
 
-Each of the three result-image cards has its own button to open that image in
-the system's default viewer. Additional buttons open the Pix2Pix GeoTIFF and
-the complete output folder.
+Each of the three result-image cards opens an application-specific image
+viewer with mouse-wheel zoom, drag-to-pan, Zoom in/out, Fit to window, and
+100% view. Double-click fits the image. Keyboard shortcuts are Ctrl++, Ctrl+-,
+Ctrl+0 (fit), and Ctrl+1 (100%). The viewer follows the application theme and
+uses the full-resolution image. Additional buttons open the Pix2Pix GeoTIFF
+and complete output folder using the system applications.
 
 The pipeline runs in a `QThread` worker so raster processing does not block
 the interface. Updates are sent to the GUI through Qt signals. The GUI
@@ -217,6 +220,16 @@ show_preview)`. Dataset preparation accepts a `confirm_rebuild` callback, and
 `train_pix2pix` accepts an optional epoch `progress_callback`.
 
 ## Scene input requirements
+
+Results displays the selected scene's geographic coordinates from its
+`*_MTL.json` and/or `*_MTL.txt` files. The displayed "Coordinates of scene"
+are an approximate center averaged from the four footprint corners.
+The acquisition date (`DATE_ACQUIRED`) and datum are also shown; product ID,
+individual corners, and source filenames are omitted from the interface. Coordinates
+refresh on scene selection and result loading, without requiring inference.
+If both metadata formats are readable their coordinates are checked for
+agreement. Missing or invalid metadata is reported without blocking image
+processing. ANG sensor-angle coefficients are not used for this display.
 
 Each selected scene must contain files whose names identify these Landsat
 bands:

@@ -52,6 +52,8 @@ from run_pipeline import (
     run_pipeline,
     validate_scene_inputs,
 )
+from scene_coordinates import read_scene_coordinates
+from image_viewer import ImageViewer
 
 
 PROJECT_TITLE = "Landsat Imaging Lab"
@@ -680,6 +682,12 @@ class ProjectWindow(QMainWindow):
 
         results_card = self._create_card("Scene results")
         results_card.layout().addWidget(self.results_status)
+        self.scene_coordinates_label = QLabel("Select a scene to view its geographic coordinates.")
+        self.scene_coordinates_label.setObjectName("mutedText")
+        self.scene_coordinates_label.setWordWrap(True)
+        self.scene_coordinates_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.scene_coordinates_label.setTextFormat(Qt.TextFormat.RichText)
+        results_card.layout().addWidget(self.scene_coordinates_label)
         results_card.layout().addLayout(image_row)
         preview_card = self._create_card("Comparison preview")
         preview_card.layout().addWidget(self.preview_image_label, 1)
@@ -934,8 +942,8 @@ class ProjectWindow(QMainWindow):
         open_button.setEnabled(False)
         open_button.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         open_button.clicked.connect(
-            lambda checked=False, relative_path=output_path: self._open_output_file(
-                relative_path
+            lambda checked=False, relative_path=output_path, preview=image_label, caption=title: self._open_result_image(
+                relative_path, preview, caption
             )
         )
         layout.addWidget(title_label)
@@ -973,6 +981,7 @@ class ProjectWindow(QMainWindow):
         if not selected:
             return
         self.scene_directory = Path(selected)
+        self._load_scene_coordinates(self.scene_directory)
         scene_name = self.scene_directory.name
         self.scene_path_label.setText(scene_name)
         self.scene_path_label.setToolTip(str(self.scene_directory))
@@ -1257,9 +1266,29 @@ class ProjectWindow(QMainWindow):
         self.pipeline_thread = None
         self.cancel_event = None
 
+    def _load_scene_coordinates(self, scene_directory: Path) -> None:
+        try:
+            data = read_scene_coordinates(scene_directory)
+        except (OSError, ValueError) as error:
+            self.scene_coordinates_label.setText("Scene coordinates unavailable: " + escape(str(error)))
+            return
+        lines = [f"<b>Scene coordinates / {escape(data['datum'])}</b>"]
+        capture_date = data.get("capture_date")
+        lines.append("Capture date: " + (
+            datetime.fromisoformat(capture_date).strftime("%d %B %Y")
+            if capture_date else "Unavailable in scene metadata"
+        ))
+        latitude, longitude = data["center"]
+        lines.append(f"Coordinates of scene: {abs(latitude):.5f}&deg; {'N' if latitude >= 0 else 'S'}, "
+                     f"{abs(longitude):.5f}&deg; {'E' if longitude >= 0 else 'W'}")
+        if data["warnings"]:
+            lines.append("Some metadata files could not be read; coordinates use the valid source.")
+        self.scene_coordinates_label.setText("<br>".join(lines))
+
     def _load_results(self) -> None:
         if self.output_directory is None:
             return
+        self._load_scene_coordinates(self.output_directory.parent)
         thermal_path = self.output_directory / "Thermal_PNG" / "Thermal_Image.png"
         esrgan_comparison_path = (
             self.output_directory
@@ -1293,6 +1322,24 @@ class ProjectWindow(QMainWindow):
             label.clear_image(f"{fallback}\nNot available")
             return
         label.set_image(image_path, fallback)
+
+    def _open_result_image(self, filename: str, preview: ImagePreview, title: str) -> None:
+        if self.output_directory is None:
+            return
+        path = self.output_directory / filename
+        if not path.is_file():
+            QMessageBox.warning(self, "Output unavailable", f"File not found:\n{path}")
+            return
+        # Reuse the full-resolution preview source without decoding it again.
+        pixmap = preview._source_pixmap
+        if pixmap is None:
+            pixmap = QPixmap(str(path))
+        try:
+            viewer = ImageViewer(pixmap, title, self)
+        except ValueError as error:
+            QMessageBox.warning(self, "Image unavailable", str(error))
+            return
+        viewer.show()
 
     def _open_output_file(self, filename: str) -> None:
         if self.output_directory is None:
