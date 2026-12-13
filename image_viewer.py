@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
 
 class ZoomImageView(QGraphicsView):
     zoom_changed = Signal(float)
+    MAX_ZOOM = 1.4
 
     def __init__(self, pixmap: QPixmap, parent=None) -> None:
         super().__init__(parent)
@@ -28,6 +29,8 @@ class ZoomImageView(QGraphicsView):
         self.fit_mode = True
         self.resetTransform()
         self.fitInView(self.image_item, Qt.AspectRatioMode.KeepAspectRatio)
+        if self.transform().m11() > self.MAX_ZOOM:
+            self.scale(self.MAX_ZOOM / self.transform().m11(), self.MAX_ZOOM / self.transform().m11())
         self.zoom_changed.emit(self.transform().m11())
 
     def actual_size(self) -> None:
@@ -37,7 +40,7 @@ class ZoomImageView(QGraphicsView):
 
     def zoom(self, factor: float, under_mouse: bool = False) -> None:
         current = self.transform().m11()
-        target = max(0.001, min(32.0, current * factor))
+        target = max(0.001, min(self.MAX_ZOOM, current * factor))
         self.fit_mode = False
         self.setTransformationAnchor(
             QGraphicsView.ViewportAnchor.AnchorUnderMouse if under_mouse
