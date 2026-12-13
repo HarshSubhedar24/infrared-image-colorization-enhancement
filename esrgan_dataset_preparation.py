@@ -725,7 +725,7 @@ def show_thermal_comparison(
             enhanced_size_mb,
         ),
     ):
-        display_image = axis.imshow(image, cmap="gray", vmin=0, vmax=255)
+        axis.imshow(image, cmap="gray", vmin=0, vmax=255)
         axis.set_title(
             f"{title}\n"
             f"Image size: {width} x {height} pixels\n"
@@ -734,9 +734,7 @@ def show_thermal_comparison(
             f"Mean: {image.mean():.1f}",
             fontsize=11,
         )
-        axis.set_xlabel("Pixel X")
-        axis.set_ylabel("Pixel Y")
-        figure.colorbar(display_image, ax=axis, fraction=0.046, pad=0.04)
+        axis.set_axis_off()
 
     scale_x = enhanced_width / original_width
     scale_y = enhanced_height / original_height
